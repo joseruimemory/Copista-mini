@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Copista mini
+Comment=Photograph books with an overhead scanner
+Comment[pt]=Fotografar livros com um scanner de câmara por cima
+Exec=python3 "@APPDIR@/copista_mini.py"
+Icon=@APPDIR@/copista-mini.svg
+Terminal=false
+Categories=Graphics;Scanning;
+StartupWMClass=pt.copista.mini
+StartupNotify=true
