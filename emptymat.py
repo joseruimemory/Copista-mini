@@ -1,24 +1,33 @@
-"""Whether the scanner's mat is empty: Copista for Mac's test, ported. Needs only NumPy.
+"""The search for the paper on the scanner's mat, and whether the mat is empty: Copista for Mac's, ported line by line.
+Needs only NumPy.
 
-A port of PageLayoutDetector.showsEmptyMat(inGray:) (in the Copista repository,
-CopistaKit/Sources/CopistaKit/Detection/PageLayoutDetector.swift), with its options, and of the parts of the search for
-the paper that it reaches: findPaper with the level raised past soft regions, the largest region the mat does not
-reach, its box with a ruler, the lamp's light and things standing out beyond its sides taken off, its tilt and its
-outline, and how sharply its edge stands out. As on the Mac, it is asked of the live analysis frame
-(autocapture.sample), twice a second and on the frame about to be photographed, outside Auto's detector, which is only
-told the answer.
+A port of PageLayoutDetector.findPaper and showsEmptyMat(inGray:) (in the Copista repository,
+CopistaKit/Sources/CopistaKit/Detection/PageLayoutDetector.swift), with their options and nothing of its own: the
+largest region the mat does not reach, its box with a ruler, the lamp's light and things standing out beyond its sides
+taken off, its tilt and its outline as it lies, and how sharply its edge stands out. Given the same grey picture, it
+gives the Mac's answer, to the pixel (checked on the pictures the Mac itself analysed). Asked in two ways, as on the
+Mac:
 
-Nothing on the mat stands out with a sharp, box-shaped outline: the lamp's light on the mat has no edge, and round
-things (glass weights holding the pages) have none along the sides of a box, so neither is a book; a black cover in the
-lamp's light, a dark cover at a book's exposure, a booklet of 5 x 7 cm are. A picture whose edges are lighter than
-mid-grey (a sheet filling it) is not the empty mat.
+- for the cut (CUT, the Mac's own options): the first region found, or the paper found above the lamp's light when
+  that light is joined to it (clearOfTheLamp), whose corners a cover is straightened along and the live outline is
+  drawn along (outline.py);
+- whether there is a book on the mat at all (BOOK, the options showsEmptyMat sets): more sensitive, and a region whose
+  edge is soft is the lamp's light, so the level is raised past it. shows_empty_mat() is asked of the live analysis
+  frame, twice a second and on the frame about to be photographed, outside Auto's detector, which is only told the
+  answer, and of every photograph before it is cut.
+
+Nothing on the empty mat stands out with a sharp, box-shaped outline: the lamp's light on the mat has no edge, and
+round things (glass weights holding the pages) have none along the sides of a box, so neither is a book; a black cover
+in the lamp's light, a dark cover at a book's exposure, a booklet of 5 x 7 cm are. A picture whose edges are lighter
+than mid-grey (a sheet filling it) is not the empty mat.
 """
 
 import math
+from collections import namedtuple
 
 import numpy as np
 
-# PageLayoutDetector.Options, as showsEmptyMat sets them for its search.
+# PageLayoutDetector.Options.
 EMPTY_MAT_EDGE = 128.0  # the edges of the picture are the mat when their level is at most this
 EMPTY_MAT_CONTRAST = 12.0  # anything this much lighter than the mat, with a sharp outline...
 EMPTY_MAT_AREA = 0.01  # ...and covering this much of the picture, is a book
@@ -26,6 +35,50 @@ COVERAGE = 0.75  # fraction of a row or column of the box that must be paper
 MINIMUM_EDGE_STEP = 12.0  # the paper's edge stands out from the mat by at least this, in grey levels
 MINIMUM_EDGE_RATIO = 0.12  # ...and by this fraction of the level outside it, for a side moved to where it is sharpest
 SNAP_AREA = 0.05  # the smallest box whose sides are moved to where they are sharpest
+STRAIGHT_TILT = 1.5  # under this tilt, in degrees, a paper lies straight, and rows take the lamp's light off its ends
+TURNED_TILT = 10.0  # a paper turned by this much or more, whose upright box loses half, is measured along its sides
+
+# How the paper is searched for. minimum_contrast: between the mat and the lightest part of the picture, for anything
+# to be looked for; minimum_area: the smallest paper, as a fraction of the picture; lightest_fraction: the part of the
+# picture the paper's level is measured on; level_share: the search starts at the mat plus this share of the way to
+# that level (at least 18 levels over the mat); raise_level: a region whose outline is soft is light on the mat, and
+# the level is raised past it.
+Search = namedtuple("Search", "minimum_contrast minimum_area lightest_fraction level_share raise_level")
+CUT = Search(40.0, 0.03, 0.05, 0.15, False)  # Options(): where the paper is cut
+BOOK = Search(EMPTY_MAT_CONTRAST, EMPTY_MAT_AREA, EMPTY_MAT_AREA / 2, 0.0, True)  # as showsEmptyMat sets them
+
+# The paper found: its upright box (x0, y0, x1, y1, the last row and column included), how sharply its edge stands out,
+# its tilt in degrees (clockwise on the picture; None when it could not be measured), and its four corners as it lies
+# (top left, top right, bottom right, bottom left): the box's when it lies straight (under 0.2 degrees). And, for the
+# cut: whether the lamp's light on the mat is joined to it (Paper.lampLight: rows of it at its ends, taken off or too
+# many to take off, or sides too soft to tell), the region it was found in, as the mat left it, before anything was
+# taken off it (Paper.region: a mask), what was kept of it (Paper.inside: a mask), and the first and the last of its
+# rows that were kept (Paper.rows: without a ruler's, and without those _soft_ends took off for the lamp's light).
+Paper = namedtuple("Paper", "box edge_step tilt corners lamp_light region inside rows", defaults=(False, None, None, None))
+
+
+def otsu_threshold(gray):
+    """PageLayoutDetector.otsuThreshold: the grey level that best separates the picture's histogram in two classes."""
+    histogram = np.bincount(gray.ravel(), minlength=256)
+    total = float(gray.size)
+    sum_all = 0.0
+    for i in range(256):
+        sum_all += float(i) * float(histogram[i])
+    sum_back = weight_back = 0.0
+    best_variance, best = -1.0, 0
+    for t in range(256):
+        weight_back += float(histogram[t])
+        if weight_back == 0:
+            continue
+        weight_fore = total - weight_back
+        if weight_fore == 0:
+            break
+        sum_back += float(t) * float(histogram[t])
+        mean_back, mean_fore = sum_back / weight_back, (sum_all - sum_back) / weight_fore
+        between = weight_back * weight_fore * (mean_back - mean_fore) * (mean_back - mean_fore)
+        if between > best_variance:
+            best_variance, best = between, t
+    return best
 
 
 def _rounded(x):
@@ -47,45 +100,171 @@ def shows_empty_mat(gray):
     h, w = gray.shape
     if w < 16 or h < 16:
         return False
-    if _mat_and_bright(gray)[0] > EMPTY_MAT_EDGE:
+    if mat_level(gray) > EMPTY_MAT_EDGE:
         return False
-    return _find_paper(gray) is None
+    return find_paper(gray, BOOK) is None
 
 
-def _mat_and_bright(gray, lightest=0.05):
-    """The level of the mat, the median of a band 3 % wide along the four edges, and the level that the lightest
-    part of the picture reaches."""
+def mat_level(gray):
+    """The level of the mat: the median of a band 3 % wide along the four edges of the picture."""
     h, w = gray.shape
     band = max(1, min(w, h) * 3 // 100)
     edge = np.ones((h, w), bool)
     edge[band:h - band, band:w - band] = False
     border = np.sort(gray[edge])
+    return float(border[border.size // 2])
+
+
+def _mat_and_bright(gray, lightest=0.05):
+    """The level of the mat and the level that the lightest part of the picture reaches."""
     everything = np.sort(gray, axis=None)
     index = min(everything.size - 1, int(everything.size * (1 - lightest) + 1e-6))
-    return float(border[border.size // 2]), float(everything[index])
+    return mat_level(gray), float(everything[index])
 
 
-def _find_paper(gray):
-    """findPaper, as showsEmptyMat asks it: from 18 levels over the mat, a region whose edge is soft is light on the
-    mat, and the level is raised past it until the region left is too small. None: no paper."""
+def find_paper(gray, search):
+    """findPaper: the paper on `gray` (a 2-D uint8 array), as a Paper, or None.
+
+    For the cut (CUT), the region found at the first level, or the paper found above the lamp's light
+    (_clear_of_the_lamp). For the question whether there is a book (BOOK), from 18 levels over the mat, a region whose
+    edge is soft is light on the mat, and the level is raised past it until the region left is too small."""
     h, w = gray.shape
-    mat, bright = _mat_and_bright(gray, lightest=EMPTY_MAT_AREA / 2)
-    if bright - mat < EMPTY_MAT_CONTRAST:
+    if w < 16 or h < 16:
         return None
-    level = min(250, mat + 18)
+    mat, bright = _mat_and_bright(gray, lightest=search.lightest_fraction)
+    if bright - mat < search.minimum_contrast:
+        return None
+    level = min(250, mat + max(18, search.level_share * (bright - mat)))
     rise = max(8, 0.1 * (bright - mat))
+    if not search.raise_level:
+        if not level < bright:
+            return None
+        return _clear_of_the_lamp(_paper(gray, int(level), search), gray, level, rise, (mat + bright) / 2, search)
     while level < bright:
-        found = _paper(gray, int(level))
+        found = _paper(gray, int(level), search)
         if found is None:
             return None
-        box, edge_step = found
-        if edge_step >= MINIMUM_EDGE_STEP:
+        if found.edge_step >= MINIMUM_EDGE_STEP:
             return found
-        x0, y0, x1, y1 = box
-        if (x1 - x0) * (y1 - y0) >= SNAP_AREA * (w * h) and edge_step > 0 and _snapped_sides(box, gray) >= 3:
+        x0, y0, x1, y1 = found.box
+        if (x1 - x0) * (y1 - y0) >= SNAP_AREA * (w * h) and found.edge_step > 0 and _snapped_sides(found.box, gray) >= 3:
             return found
         level += rise
     return None
+
+
+def _clear_of_the_lamp(first, gray, level, rise, ceiling, search):
+    """clearOfTheLamp. For the cut: `first`, the paper found at the first level, or the paper found above the lamp's
+    light.
+
+    The first level is the mat's, measured at the edges of the picture, plus a share of the way to the paper: low, so
+    that a dark cover is paper. A lamp beside the scanner lights a band of the mat to about that very level, so the
+    band joins the paper's region, and how much of it does changes with a single grey level. Whole rows take it off a
+    paper lying straight (_soft_ends) and not a tilted one, whose outline kept a wedge of lit mat and whose tilt the
+    band bent; and when the band runs along both ends of the paper's rows, or is more than half the rows, they take
+    off nothing. Above the band, the region is the paper alone: when the lamp's light was found on the first region,
+    or no paper could be made of it, the level is raised by `rise` at a time until a paper is found with sharp sides
+    and no such light, under `ceiling`. That paper is the answer when it lies tilted (STRAIGHT_TILT), or when the first
+    one is not the same paper (a corner more than 3 pixels from its own, in x or in y); a paper
+    lying straight that the higher level confirms stays as the first level found it. What is found above must be part
+    of the first region, must not have taken the light back (_takes_the_light_back), and what the higher level took
+    off must be light, not paper (_only_light)."""
+    if first is not None and not first.lamp_light:
+        return first
+    level += rise
+    clear = None
+    while clear is None and level < ceiling:
+        found = _paper(gray, int(level), search)
+        if found is None:
+            break
+        if found.lamp_light or (first is not None and _takes_the_light_back(found, first, gray, ceiling)):
+            level += rise
+        else:
+            clear = found
+    if clear is None:
+        return first
+    if first is None:
+        return clear
+    # Part of the first region: its middle lies in it.
+    x0, y0, x1, y1 = clear.box
+    if not first.region[(y0 + y1) // 2, (x0 + x1) // 2]:
+        return first
+    straight = max(abs(first.tilt or 0.0), abs(clear.tilt or 0.0)) < STRAIGHT_TILT
+    same = all(abs(a[0] - b[0]) <= 3 and abs(a[1] - b[1]) <= 3 for a, b in zip(first.corners, clear.corners))
+    if straight and same:
+        return first
+    return clear if _only_light(clear, first, gray) else first
+
+
+def _takes_the_light_back(found, first, gray, dim):
+    """takesTheLightBack: whether `found`, a paper found at a higher level, still has rows of the lamp's light that
+    _soft_ends took off `first`. At a higher level the band's rows can be sharp enough at their ends to stay (above a
+    dark cover, whose own sides stand out by little, _soft_ends calls soft only what steps by less than
+    MINIMUM_EDGE_STEP, and nearer its middle the band steps by more): the band was back in the outline, to the top of
+    the picture. The rows the first paper lost that are its own (the tip of a tilted paper's corner goes with the
+    band's rows) are paper from end to end at the higher level; the band's are nearer the mat than the paper (`dim`:
+    half way between them, as in _soft_ends). Three such rows: the light is still there."""
+    top, bottom = first.rows
+    rows = 0
+    for y in range(found.rows[0], found.rows[1] + 1):
+        if top <= y <= bottom:
+            continue
+        xs = np.nonzero(found.inside[y])[0]
+        if xs.size and int(gray[y, xs[0]:xs[-1] + 1].sum(dtype=np.int64)) / (int(xs[-1]) - int(xs[0]) + 1) < dim:
+            rows += 1
+    return rows >= 3
+
+
+def _only_light(clear, first, gray):
+    """onlyLight(beyond:of:in:options:): whether what the region of `first` has beyond the paper `clear`, found in it at
+    a higher level, is the lamp's light on the mat and not paper: beyond no side of `clear` is there a straight edge
+    parallel to it. The lamp's light fades into the mat; a paper's edge is a step, however dark the paper (the darker
+    half of a cover, a page of a book split at its fold), and it runs parallel to the side of what is left of it. Out
+    from each side of `clear` along its normal, pixel by pixel while at least half the side's points are still in the
+    region of `first` (as the mat left it): from 5 pixels out, the median over those points of the level there minus
+    the level 5 pixels further out. A median of MINIMUM_EDGE_STEP at any distance is an edge of the paper beyond that
+    side. (The median along the side, because the mat has a grain.)"""
+    h, w = gray.shape
+    own = first.region
+    g = gray.astype(np.int32)
+    p = clear.corners
+    cx, cy = sum(q[0] for q in p) / 4, sum(q[1] for q in p) / 4
+
+    def pixel(x, y):
+        """The pixel each point falls on (halves away from zero, as Swift rounds), and whether it is in the picture."""
+        ix = (np.sign(x) * np.floor(np.abs(x) + 0.5)).astype(np.int64)
+        iy = (np.sign(y) * np.floor(np.abs(y) + 0.5)).astype(np.int64)
+        return ix, iy, (ix >= 0) & (iy >= 0) & (ix < w) & (iy < h)
+
+    for i in range(4):
+        a, b = p[i], p[(i + 1) % 4]
+        length = math.hypot(b[0] - a[0], b[1] - a[1])
+        if length < 4:
+            continue
+        nx, ny = -(b[1] - a[1]) / length, (b[0] - a[0]) / length  # the normal, pointing away from the paper's centre
+        if nx * ((a[0] + b[0]) / 2 - cx) + ny * ((a[1] + b[1]) / 2 - cy) < 0:
+            nx, ny = -nx, -ny
+        n = int(length)
+        t = np.arange(n // 10, max(n // 10 + 1, n - n // 10)) / n
+        x, y = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+        going = np.ones(x.shape, bool)
+        d = 1.0
+        while True:
+            ix, iy, ok = pixel(x + nx * d, y + ny * d)
+            here = going & ok
+            here[here] = own[iy[here], ix[here]]
+            going = here
+            if 2 * np.count_nonzero(going) < x.size:
+                break
+            if d >= 5:
+                ox, oy, further = pixel(x + nx * (d + 5), y + ny * (d + 5))
+                measured = going & further
+                if 2 * np.count_nonzero(measured) >= x.size:
+                    steps = np.sort(g[iy[measured], ix[measured]] - g[oy[measured], ox[measured]])
+                    if steps[steps.size // 2] >= MINIMUM_EDGE_STEP:
+                        return False
+            d += 1
+    return True
 
 
 # MARK: - Regions
@@ -93,7 +272,11 @@ def _find_paper(gray):
 
 def _components(mask):
     """The 4-connected regions of `mask`: each pixel's region (0 outside it), numbered in the order of their first
-    pixel, row by row, and each region's size."""
+    pixel, row by row, and each region's size.
+
+    By runs: each row's stretches of the mask, joined to the stretches they touch in the row above; a region is the
+    runs joined, named after its first one. (Copista for Mac fills each region from its first pixel; the regions, their
+    order and their sizes are the same.)"""
     h, w = mask.shape
     padded = np.zeros((h, w + 2), np.int8)
     padded[:, 1:-1] = mask
@@ -101,38 +284,41 @@ def _components(mask):
     ys, xs = np.nonzero(d == 1)
     _, xe = np.nonzero(d == -1)  # one past each run, in the same order
     n = len(ys)
-    parent = list(range(n))
-
-    def find(i):
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    row_start = np.searchsorted(ys, np.arange(h + 1))
-    for y in range(1, h):
-        a, a_end = row_start[y - 1], row_start[y]
-        for i in range(row_start[y], row_start[y + 1]):
-            s, e = xs[i], xe[i]
-            while a < a_end and xe[a] <= s:
-                a += 1
-            j = a
-            while j < a_end and xs[j] < e:
-                ri, rj = find(i), find(j)
-                if ri != rj:
-                    parent[max(ri, rj)] = min(ri, rj)
-                j += 1
-    labels = np.zeros((h, w), np.int32)
-    number = {}
-    sizes = {}
-    for i in range(n):
-        r = find(i)
-        if r not in number:
-            number[r] = len(number) + 1
-        k = number[r]
-        labels[ys[i], xs[i]:xe[i]] = k
-        sizes[k] = sizes.get(k, 0) + int(xe[i] - xs[i])
-    return labels, sizes
+    if n == 0:
+        return np.zeros((h, w), np.int32), {}
+    # Each run and the runs of the row above that it touches: those that end after it begins and begin before it ends,
+    # one after the other.
+    stride = w + 2
+    begins, ends = ys * stride + xs, ys * stride + xe
+    above = (ys - 1) * stride
+    lo = np.searchsorted(ends, above + xs, side="right")
+    hi = np.searchsorted(begins, above + xe, side="left")
+    touching = np.maximum(hi - lo, 0)
+    run = np.repeat(np.arange(n), touching)
+    other = np.repeat(lo, touching) + (np.arange(touching.sum()) - np.repeat(np.cumsum(touching) - touching, touching))
+    # Each run is named after a run it is joined to, further up, and in the end after the first run of its region:
+    # where two runs that are joined have different names, the later name is given the earlier one, and the names
+    # are followed up to their first, until no two joined runs differ.
+    name = np.arange(n)
+    while True:
+        a, b = name[run], name[other]
+        differ = a != b
+        if not differ.any():
+            break
+        np.minimum.at(name, np.maximum(a[differ], b[differ]), np.minimum(a[differ], b[differ]))
+        while True:
+            further = name[name]
+            if np.array_equal(further, name):
+                break
+            name = further
+    roots, number = np.unique(name, return_inverse=True)  # in the order of each region's first run
+    number = number + 1
+    marks = np.zeros((h, w + 1), np.int32)
+    marks[ys, xs] = number  # a run's start and the end of the one before it are never the same pixel
+    marks[ys, xe] = -number
+    labels = np.cumsum(marks, axis=1, dtype=np.int32)[:, :w]
+    sizes = np.bincount(number, weights=xe - xs)
+    return labels, {k: int(sizes[k]) for k in range(1, len(roots) + 1)}
 
 
 def _regions(gray, level):
@@ -145,21 +331,32 @@ def _regions(gray, level):
     return _components(~reached)
 
 
-def _paper(gray, level):
-    """The paper the mat surrounds at `level`: the largest region, as the question whether there is a book asks it.
-    Returns (box, edge_step) or None."""
+def _paper(gray, level, search):
+    """The paper the mat surrounds at `level`: the largest region the mat does not reach. For the cut, when that
+    region's edge is soft and a smaller one's is sharp, the smaller one (a booklet lying beside the lamp's light, which
+    is larger and soft); when no region is sharp, the largest. The question whether there is a book looks at the
+    largest only. Returns a Paper or None."""
     h, w = gray.shape
     labels, sizes = _regions(gray, level)
-    candidates = sorted(((k, s) for k, s in sizes.items() if s / (w * h) > EMPTY_MAT_AREA),
+    candidates = sorted(((k, s) for k, s in sizes.items() if s / (w * h) > search.minimum_area),
                         key=lambda c: (-c[1], c[0]))
     if not candidates:
         return None
-    return _paper_of(labels == candidates[0][0], gray)
+    first = _paper_of(labels == candidates[0][0], gray)
+    if first is None or search.raise_level or first.edge_step >= MINIMUM_EDGE_STEP:
+        return first
+    for k, _ in candidates[1:]:
+        sharp = _paper_of(labels == k, gray)
+        if sharp is not None and sharp.edge_step >= MINIMUM_EDGE_STEP:
+            return sharp
+    return first
 
 
 def _paper_of(own, gray):
-    """The paper of one region (`own`, a mask): its box, tilt and outline, and how sharply its edge stands out."""
+    """The paper of one region (`own`, a mask), as a Paper: its box, how sharply its edge stands out, its tilt and its
+    corners as it lies. None when what is left of it is too small."""
     h, w = gray.shape
+    region = own
     own = own.copy()
     rows_any = np.nonzero(own.any(axis=1))[0]
     cols_any = np.nonzero(own.any(axis=0))[0]
@@ -181,7 +378,7 @@ def _paper_of(own, gray):
         x0, x1 = min(part(first, rows)), max(part(last, rows))
         y0, y1 = rows
         paper_rows = rows
-    soft_top, soft_bottom = _soft_ends(part(first, paper_rows), part(last, paper_rows), paper_rows[0], gray)
+    soft_top, soft_bottom, lamp_light = _soft_ends(part(first, paper_rows), part(last, paper_rows), paper_rows[0], gray)
     if soft_top > 0 or soft_bottom > 0:
         rows = (paper_rows[0] + soft_top, paper_rows[1] - soft_bottom)
         for y in range(paper_rows[0], paper_rows[1] + 1):
@@ -215,6 +412,7 @@ def _paper_of(own, gray):
     def column_cover(x):
         return np.count_nonzero(own[y0:y1 + 1, x]) / (y1 - y0 + 1)
 
+    untrimmed = (x0, x1, y0, y1)
     while y0 < y1 and row_cover(y0) < COVERAGE:
         y0 += 1
     while y1 > y0 and row_cover(y1) < COVERAGE:
@@ -223,13 +421,23 @@ def _paper_of(own, gray):
         x0 += 1
     while x1 > x0 and column_cover(x1) < COVERAGE:
         x1 -= 1
+    # A paper turned far from straight covers no row of its upright box to three quarters: its box lost every row, or
+    # kept a strip (no paper, and so «the empty mat» for a cover lying at 20 degrees, or a strip taken for an open
+    # book). When more than half the box goes that way and the sides say the paper is turned, it is measured along its
+    # own sides instead: the box as it was, the tilt of the sides, and below the outline along them.
+    turned = None
+    if 2 * (x1 - x0) < untrimmed[1] - untrimmed[0] or 2 * (y1 - y0) < untrimmed[3] - untrimmed[2]:
+        along = _tilt_along_the_sides(part(first, paper_rows), part(last, paper_rows))
+        if along is not None and abs(along) >= TURNED_TILT:
+            turned = along
+            x0, x1, y0, y1 = untrimmed
     if x1 - x0 < 8 or y1 - y0 < 8:
         return None
 
     # The tilt, from the two sides of the book, in the middle of the paper's rows.
     left, right = [], []
     skip = (y1 - y0) // 10
-    for y in range(y0 + skip, max(y0 + skip, y1 - skip) + 1):
+    for y in range(y0 + skip, max(y0 + skip, y1 - skip) + 1) if turned is None else ():
         xs = np.nonzero(own[y])[0]
         if not xs.size:
             continue
@@ -239,8 +447,8 @@ def _paper_of(own, gray):
             left.append((f, y))
         if out is None or out.follows_right(k, l):
             right.append((l, y))
-    tilt = _side_angle(left, right)
-    corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    tilt = turned if turned is not None else _side_angle(left, right)
+    corners = [(float(x0), float(y0)), (float(x1), float(y0)), (float(x1), float(y1)), (float(x0), float(y1))]
     if tilt is not None and abs(tilt) >= 0.2:
         centre = (x0 + (x1 - x0) / 2, y0 + (y1 - y0) / 2)
 
@@ -256,7 +464,15 @@ def _paper_of(own, gray):
                 outline = whole
         if outline is not None:
             corners = outline
-    return (x0, y0, x1, y1), _edge_step(corners, gray)
+        if turned is not None:
+            # Its box: the upright one around the outline, inside the picture.
+            if outline is None:
+                return None
+            xs, ys = [c[0] for c in outline], [c[1] for c in outline]
+            x0, x1 = max(0, int(math.floor(min(xs)))), min(w - 1, int(math.ceil(max(xs))))
+            y0, y1 = max(0, int(math.floor(min(ys)))), min(h - 1, int(math.ceil(max(ys))))
+            corners = outline
+    return Paper((x0, y0, x1, y1), _edge_step(corners, gray), tilt, corners, lamp_light, region, own, paper_rows)
 
 
 def _area(q):
@@ -304,8 +520,10 @@ def _edge_step(corners, gray):
 
 
 def _snapped_sides(box, gray):
-    """How many sides of `box` stand out sharply once each is moved in or out, up to 30 % of the box across it, to
-    where its step is highest."""
+    """snappedSides: how many sides of `box` (top, right, bottom, left) stand out sharply once each is moved in or out,
+    up to 30 % of the box across it, to where its step is highest: the median, along the side but a tenth at each end,
+    of the level 1 % of the picture's width inside minus the level as far outside, at least MINIMUM_EDGE_STEP and
+    MINIMUM_EDGE_RATIO of the level outside. A side with too few points inside the picture does not count."""
     h, w = gray.shape
     k = max(2, int(_rounded(w * 0.01)))
     x0, y0, x1, y1 = box
@@ -320,23 +538,24 @@ def _snapped_sides(box, gray):
         a0, a1 = lo + n // 10, hi - n // 10
         if a1 <= a0:
             continue
-        t = np.arange(a0, a1 + 1)
-        for d in range(-reach, reach + 1):
-            p = at + d
-            if upright:
-                ix, iy, ox, oy = np.full_like(t, p + inward * k), t, np.full_like(t, p - inward * k), t
-            else:
-                ix, iy, ox, oy = t, np.full_like(t, p + inward * k), t, np.full_like(t, p - inward * k)
-            ok = (ix >= 0) & (iy >= 0) & (ix < w) & (iy < h) & (ox >= 0) & (oy >= 0) & (ox < w) & (oy < h)
-            if np.count_nonzero(ok) <= n // 2:
-                continue
-            outside = g[oy[ok], ox[ok]]
-            steps = np.sort(g[iy[ok], ix[ok]] - outside)
-            outside = np.sort(outside)
-            step, out = steps[steps.size // 2], outside[outside.size // 2]
-            if step >= MINIMUM_EDGE_STEP and step >= MINIMUM_EDGE_RATIO * max(1.0, out):
-                sharp += 1
-                break
+        # Along the side, every place it may be moved to at once: a point is inside the picture or not with its
+        # place alone (the side runs inside the picture), so a place has all its points or none.
+        if a1 - a0 + 1 <= n // 2:
+            continue
+        places = at + np.arange(-reach, reach + 1)
+        inner, outer = places + inward * k, places - inward * k
+        size = w if upright else h
+        places_ok = (inner >= 0) & (inner < size) & (outer >= 0) & (outer < size)
+        if not places_ok.any():
+            continue
+        inner, outer = inner[places_ok], outer[places_ok]
+        along = g[a0:a1 + 1] if upright else g[:, a0:a1 + 1].T  # points along the side x across it
+        outside = along[:, outer]
+        steps = np.sort(along[:, inner] - outside, axis=0)
+        outside = np.sort(outside, axis=0)
+        step, out = steps[steps.shape[0] // 2], outside[outside.shape[0] // 2]
+        if np.any((step >= MINIMUM_EDGE_STEP) & (step >= MINIMUM_EDGE_RATIO * np.maximum(1.0, out))):
+            sharp += 1
     return sharp
 
 
@@ -344,10 +563,12 @@ def _snapped_sides(box, gray):
 
 
 def _soft_ends(first, last, y0, gray):
-    """How many rows at the top and at the bottom of a region are the lamp's light on the mat, not paper."""
+    """How many rows at the top and at the bottom of a region are the lamp's light on the mat, not paper; and whether
+    the lamp's light is on the region, as far as rows can tell: rows of it at its ends, whether they were taken off
+    or were more than half the rows, or sides too soft to be a paper's."""
     n = len(first)
     if n < 20 or len(last) != n:
-        return 0, 0
+        return 0, 0, False
     h, w = gray.shape
     k = max(2, int(_rounded(w * 0.01)))
     outside = [math.nan] * n
@@ -379,8 +600,10 @@ def _soft_ends(first, last, y0, gray):
     sides = median([math.nan if steps[i] is None else steps[i] for i in rows])
     paper = median([level[i] for i in rows])
     mat = median([outside[i] for i in rows])
-    if sides is None or sides < 3 * MINIMUM_EDGE_STEP or paper is None or mat is None:
-        return 0, 0
+    if sides is None:
+        return 0, 0, False
+    if sides < 3 * MINIMUM_EDGE_STEP or paper is None or mat is None:
+        return 0, 0, True
     limit, dim = max(MINIMUM_EDGE_STEP, 0.25 * sides), (mat + paper) / 2
 
     def soft(i):
@@ -399,7 +622,7 @@ def _soft_ends(first, last, y0, gray):
         return j if j >= least else 0
 
     top, bottom = run(list(range(n))), run(list(range(n - 1, -1, -1)))
-    return (top, bottom) if top + bottom <= n // 2 else (0, 0)
+    return (top, bottom, top > 0 or bottom > 0) if top + bottom <= n // 2 else (0, 0, True)
 
 
 def _ruler_bands(first, last):
@@ -504,6 +727,10 @@ def _standing_out(first, last):
     return _StandingOut(left, right, reach, band)
 
 
+_STEPS = range(-90, 91)  # the slopes tried: up to 45 degrees either way, by half degrees
+_SLOPES = np.array([math.tan(step * 0.5 * math.pi / 180) for step in _STEPS])
+
+
 def _dominant_line(values, rows, band, near, inward, apart, within):
     """The straight line that most of `values` follow over `rows`: the slope (up to 45 degrees either way, by half
     degrees) and the place with the most rows within `band`, then fitted by least squares on the rows `near` it."""
@@ -514,31 +741,36 @@ def _dominant_line(values, rows, band, near, inward, apart, within):
     r = np.array([float(k) for k in rows]) - mid
     m = len(rows)
     index = np.arange(m)
+    # Every slope at once, a row of `places` for each: the same sums as one slope at a time.
+    places = np.sort(v[None, :] - _SLOPES[:, None] * r[None, :], axis=1)
+    # For each b, the first a with places[b] - places[a] <= band (the window sliding along them), found by bisection
+    # and then settled on that very test.
+    first = np.empty(places.shape, np.int64)
+    for i in range(len(_STEPS)):
+        first[i] = np.searchsorted(places[i], places[i] - band, side="left")
+    first = np.minimum(first, index[None, :])
+    while True:
+        late = (first > 0) & (places - np.take_along_axis(places, np.maximum(first - 1, 0), axis=1) <= band)
+        early = places - np.take_along_axis(places, first, axis=1) > band
+        if not (late.any() or early.any()):
+            break
+        first = first - late + early
+    counts = index[None, :] - first + 1
+    centres = (np.take_along_axis(places, first, axis=1) + places) / 2
+    tops = counts.max(axis=1)
+    at_top = np.argmax(counts == tops[:, None], axis=1)
     best = (0, 0, 0.0)
     lines = []
-    for step in range(-90, 91):
-        t = math.tan(step * 0.5 * math.pi / 180)
-        places = np.sort(v - t * r)
-        # For each b, the first a with places[b] - places[a] <= band (the window sliding along them), found by
-        # bisection and then settled on that very test.
-        a = np.minimum(np.searchsorted(places, places - band, side="left"), index)
-        while True:
-            late = (a > 0) & (places - places[np.maximum(a - 1, 0)] <= band)
-            early = places - places[a] > band
-            if not (late.any() or early.any()):
-                break
-            a = a - late + early
-        counts = index - a + 1
-        centres = (places[a] + places) / 2
-        top = int(counts.max())
+    if inward != 0:
+        eligible = counts * 4 >= m
+        innermost = np.argmax(np.where(eligible, inward * centres, -np.inf), axis=1)  # the first of the innermost
+        any_eligible = eligible.any(axis=1)
+    for i, step in enumerate(_STEPS):
+        top = int(tops[i])
         if top > best[0] or (top == best[0] and abs(step) < abs(best[1])):
-            b = int(np.argmax(counts == top))
-            best = (top, step, float(centres[b]))
-        if inward != 0:
-            eligible = np.nonzero(counts * 4 >= m)[0]
-            if eligible.size:
-                b = int(eligible[np.argmax(inward * centres[eligible])])  # the first of the innermost
-                lines.append((int(counts[b]), step, float(centres[b])))
+            best = (top, step, float(centres[i, at_top[i]]))
+        if inward != 0 and any_eligible[i]:
+            lines.append((int(counts[i, innermost[i]]), step, float(centres[i, innermost[i]])))
     inside = [ln for ln in lines if apart < inward * (ln[2] - best[2]) <= within]
     if inward != 0 and inside:
         best = _swift_max(inside, lambda p, q: inward * p[2] < inward * q[2]
@@ -594,6 +826,39 @@ def _side_angle(*sides):
     for s in slopes:
         total += s
     degrees = -math.atan(total / len(slopes)) * 180 / math.pi
+    if abs(degrees) > 45:
+        return None
+    return _rounded(degrees * 10) / 10
+
+
+def _tilt_along_the_sides(first, last):
+    """tiltAlongTheSides: the tilt of a paper turned far from straight, in degrees, clockwise on the picture, from where
+    each row of its region begins and ends: that of the straight line most rows' ends follow (_dominant_line, over the
+    rows _standing_out measures the sides on), on the side that more rows follow. The least squares of _side_angle
+    take every row for a side, and on a paper turned by 20 degrees a fifth of the rows end on its top or its bottom
+    edge; and the lamp's light running down one side gives that side a line of its own, which fewer rows follow."""
+    n = len(first)
+    if n < 20 or len(last) != n:
+        return None
+    middle = [i for i in range(n // 10, n - n // 10) if first[i] >= 0]
+    if len(middle) < 10:
+        return None
+    widths = sorted(last[i] - first[i] for i in middle)
+    width = float(widths[len(widths) // 2])
+    if not width > 16:
+        return None
+    rows = [i for i in middle if last[i] - first[i] >= 0.5 * width]
+    band = max(2.0, 0.005 * width)
+    left = _dominant_line(first, rows, band, band, 0, math.inf, math.inf)
+    right = _dominant_line(last, rows, band, band, 0, math.inf, math.inf)
+    if left is None or right is None:
+        return None
+
+    def following(values, line):
+        return sum(1 for k in rows if abs(values[k] - line.at(k)) <= band)
+
+    side = left if following(first, left) > following(last, right) else right
+    degrees = -math.atan(side.slope) * 180 / math.pi
     if abs(degrees) > 45:
         return None
     return _rounded(degrees * 10) / 10

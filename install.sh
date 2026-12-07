@@ -6,8 +6,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 app="$data/copista-mini"
 mkdir -p "$app" "$data/applications"
-cp "$here/copista_mini.py" "$here/autocapture.py" "$here/emptymat.py" "$here/shutter.wav" "$here/copista-mini.svg" \
-  "$app/"
+cp "$here/copista_mini.py" "$here/autocapture.py" "$here/emptymat.py" "$here/outline.py" "$here/pages.py" \
+  "$here/book.py" "$here/shutter.wav" "$here/copista-mini.svg" "$app/"
 escaped=$(printf '%s' "$app" | sed 's/[\\&|]/\\&/g')  # the path, safe inside sed's replacement
 sed "s|@APPDIR@|$escaped|g" "$here/copista-mini.desktop" > "$data/applications/copista-mini.desktop"
 echo "Copista mini installed in $app"

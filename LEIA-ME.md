@@ -1,15 +1,16 @@
 # Copista mini
 
 O Copista mini é um pequeno posto de digitalização para Linux: uma janela que mostra a imagem ao vivo de um scanner
-de livros de câmara por cima e tira as fotografias, à mão ou sozinho. Só fotografa; o tratamento (separar as
-páginas, planificá-las, exportar) é trabalho do [Copista para Mac](https://github.com/joseruimemory/Copista). Deixa
-um portátil velho ficar ao pé do scanner a fotografar capas e páginas em quantidade, sem prender um Mac. O Copista
-mini tem um repositório próprio, o Copista-mini; o do Copista para Mac é outro.
+de livros de câmara por cima e tira as fotografias, à mão ou sozinho. Endireita capas e folhas soltas pelo contorno,
+como o [Copista para Mac](https://github.com/joseruimemory/Copista), e guarda cada livro como o Copista para Mac o
+guarda; o resto do tratamento (separar as páginas de um livro aberto, planificá-las, a luz, exportar) é trabalho do
+Mac. Deixa um portátil velho ficar ao pé do scanner a fotografar capas e páginas em quantidade, sem prender um Mac.
+O Copista mini tem um repositório próprio, o Copista-mini; o do Copista para Mac é outro.
 
-**Estado: versão 0.0.1, uma primeira versão.** Foi experimentado num portátil (Omarchy, um Arch Linux com
-Hyprland) com um scanner de livros. O Auto foi provado em sequências simuladas (os testes mais abaixo) e
-experimentado no scanner com um livro e com o tapete vazio, e ainda não numa sessão com livros a sério. Há arestas
-por limar.
+**Estado: versão 0.0.2, uma versão inicial.** Desde a 0.0.1, contorna e endireita capas e folhas soltas pousadas de esguelha, também à luz de um candeeiro. Foi experimentado num portátil (Omarchy, um Arch Linux com
+Hyprland) com um scanner de livros. O Auto, por agora, só foi provado em sequências simuladas (os testes mais
+abaixo), e ainda não numa sessão com livros a sério; o contorno e a página endireitada, em fotografias e em imagens
+gravadas desse scanner, e ainda não ao vivo nele. Há arestas por limar.
 
 *Read in English: [README.md](README.md).*
 
@@ -27,11 +28,22 @@ por limar.
   uma vez. O Auto espera que o livro tenha nome. Os estados, a lógica e os limiares são os da fotografia automática
   do Copista para Mac, no modo de partida, e o teste do tapete vazio também: nada no tapete se destaca com um
   contorno nítido em forma de caixa (a luz do candeeiro no tapete e os pesos de vidro redondos não o têm).
-- **Ficheiros**: uma pasta por livro, `~/Copista/<livro>/0001.jpg`, `0002.jpg`, … (no nome da pasta, as barras
-  passam a traços e os pontos do princípio caem), cada um o JPEG do próprio
-  scanner na resolução máxima, gravado tal como vem (sem descodificar nem comprimir de novo). A numeração continua a
-  seguir ao número mais alto da pasta, e nenhum ficheiro é escrito por cima de outro. Ao lado do disparador vê-se
-  quantas fotografias tem a pasta do livro.
+- **O contorno** do papel, desenhado no vidro tal como ele está pousado, inclinado ou direito, na linha laranja:
+  por onde a página vai ser cortada. É achado de novo duas vezes por segundo, e fica onde está enquanto o novo não
+  se afastar mais de 0,8 %, como no Mac, para se mexer quando o papel se mexe e não com o ruído da câmara.
+- **A página**: cada fotografia de uma capa ou de uma folha solta é endireitada por esse contorno, achado outra vez
+  na própria fotografia, e as tiras de tapete que ficam nas bordas são tiradas. Quando não se encontra nenhum livro
+  na fotografia, a página é a fotografia inteira, e o vidro diz-o (o tapete vazio fotografado pelo Auto não dá
+  página), como no Mac. Um livro aberto sai numa página só, com as duas folhas:
+  não é separado pela dobra nem planificado, e a luz da página não é corrigida; para isso, o Copista para Mac faz as
+  páginas outra vez a partir da fotografia («Tratar de novo»).
+- **Ficheiros**: uma pasta por livro, como o Copista para Mac a guarda: `~/Copista/<livro>/originals/c0001.jpg`,
+  `c0002.jpg`, … cada um o JPEG do próprio scanner na resolução máxima, gravado tal como vem (sem descodificar nem
+  comprimir de novo); `pages/c0001.jpg`, … as páginas endireitadas; e `book.json`, que diz, para cada fotografia,
+  onde o papel foi achado. A pasta tem o nome do livro como o Copista para Mac o escreve (minúsculas, sem acentos,
+  hífenes entre as palavras: «A Horta Familiar» fica `a-horta-familiar`), nenhum número se usa duas vezes, e nenhum
+  ficheiro é escrito por cima de outro. Ao lado do disparador vê-se quantas fotografias tem o livro. (As fotografias
+  tiradas com a versão 0.0.1, que as guardava como `<livro>/0001.jpg`, ficam onde estão, e não entram na conta.)
 - **O ecrã não se apaga** enquanto a janela está aberta: com o Auto ligado ninguém toca no teclado, e a sessão não
   pode bloquear nem apagar o ecrã a meio de um livro.
 - Claro e escuro, como o sistema preferir. O desenho é o do Copista para Mac.
@@ -49,9 +61,11 @@ DO LIVRO. No vidro: SEM SCANNER, A ABRIR O SCANNER, NÃO GRAVOU, FALTA O V4L2SRC
   normal e que envie MJPG. Foi experimentado com um scanner de livros a 5104 × 3828 em MJPG, a 10 imagens por
   segundo; para outro scanner, põe-se a resolução máxima dele em `WIDTH, HEIGHT, FPS`, no princípio de
   `copista_mini.py` (o `v4l2-ctl --list-formats-ext -d /dev/videoN` mostra o que uma câmara oferece).
-- A imagem ao vivo descodifica cada fotograma a um quarto do tamanho: num portátil de dois núcleos de 2017, gasta
-  cerca de meio núcleo. Com o Auto ligado, o teste do tapete vazio corre duas vezes por segundo, cerca de 20 a
-  30 ms de cada vez nesse portátil.
+- A imagem ao vivo descodifica cada fotograma a um quarto do tamanho: num portátil de dois núcleos de 2017 (um
+  i5-7360U), gasta cerca de meio núcleo. O que está no tapete é visto duas vezes por segundo, para o contorno e para
+  o Auto, como o Copista para Mac vê. Medido nesse portátil com o primeiro porte: cerca de 45 ms de cada vez com um
+  livro pousado, o triplo com o tapete vazio, e 0,8 a 0,9 s para fazer uma página, num fio à parte, sem a imagem ao
+  vivo parar. (O porte de agora demora cerca de metade num Mac, e falta medi-lo outra vez no portátil.)
 
 Os pacotes:
 
@@ -109,18 +123,43 @@ aberta. Diz o mesmo quando o scanner está ligado mas não abre (o dispositivo e
 
 **Como se usa.** Escreve-se o nome do livro (o disparador fica desligado enquanto não houver nome), carrega-se em
 Enter, em Esc ou no vidro, e a barra de espaços volta a ser o disparador. O nome do livro fica lembrado para a
-vez seguinte. O sítio para onde vão as fotografias diz-se num só lugar, `BASE`, no princípio de `copista_mini.py`.
-Só abre uma janela: abrir a app outra vez traz essa janela para a frente, e as opções novas não contam.
+vez seguinte. O sítio para onde vão os livros diz-se num só lugar, `BASE`, no princípio de `copista_mini.py`.
+Só abre uma janela: abrir a app outra vez traz essa janela para a frente, e as opções novas não contam. Ao fechar,
+a janela espera pelas páginas que ainda estejam a ser feitas.
 
-## As fotografias e o Copista para Mac
+## Os livros e o Copista para Mac
 
-O Copista mini faz as mesmas fotografias intactas que o Copista para Mac guarda na pasta `originals` de cada
-livro. Para as tratar, leva-se a pasta do livro para o Mac e dão-se as fotografias ao Copista para Mac, por exemplo
-com a ferramenta de linha de comandos dele:
+Um livro feito aqui é um livro do Copista para Mac: leva-se a pasta dele para a biblioteca do Copista para Mac (ou
+aponta-se a biblioteca para ela) e lá está, com as fotografias e as páginas. No `book.json`, cada fotografia é uma
+página única, com os cantos por onde foi endireitada; a palavra para o que fez a página, `"vision"`, é a que o
+próprio Copista para Mac escreve numa página única endireitada, e que mostra como «endireitada». O Copista para Mac
+pode fazer qualquer página outra vez a partir da fotografia intacta, à maneira dele, com a luz corrigida: «Tratar de
+novo» na app, ou
 
 ```sh
-copista-cli process ~/Copista/o-meu-livro/*.jpg --book ~/Pictures/Copista/o-meu-livro
+copista-cli reprocess ~/Copista/o-meu-livro
 ```
+
+No outro sentido também: escreve-se o nome de um livro feito no Mac e as fotografias juntam-se a ele, com tudo o
+que o Mac escreveu tal como estava. Cada alteração ao `book.json` é feita sobre o ficheiro como está nesse momento,
+com a mesma tranca que o Copista para Mac põe na pasta do livro, e gravada de uma vez.
+
+**Como se acha o contorno, e em que difere do Mac.** Da mesma maneira: o papel é o que o tapete escuro rodeia, a
+caixa dele sem a régua, sem a luz do candeeiro e sem o que estiver encostado, e a inclinação tirada dos dois lados
+(`emptymat.py`, um porte do `PageLayoutDetector` do Copista para Mac, linha a linha; o `outline.py` segue o
+`FrameHub` dele no contorno ao vivo e o `CapturePipeline` na página, passo a passo). Com os mesmos píxeis, a resposta
+é a do Mac: os mesmos cantos, à centésima de píxel, e a mesma página. A imagem ao vivo é descodificada a um quarto do
+tamanho e amostrada onde o Mac amostra a inteira (blocos de 15 × 15 píxeis), e o contorno fica quieto dentro dos 0,8 %
+do Mac. Duas coisas são mais novas do que o Copista para Mac publicado (0.2.3), foram escritas primeiro para ele
+(6 Dez 2026, lá à espera de serem experimentadas) e estão aqui portadas tal e qual: uma capa muito rodada mede-se
+pelos seus próprios lados (nenhuma linha da caixa direita fica coberta a três quartos, e uma capa a 20° passava por
+mesa vazia), e uma capa inclinada com a luz do candeeiro junta é o papel achado acima dessa luz (as linhas inteiras
+só tiram a luz a uma capa direita). Há um passo que não se pode portar: onde o Mac não acha papel dessa maneira e o
+tapete não está vazio (uma capa escura de mais para ela, um livrinho com menos de 3 % da imagem), pede os cantos do
+documento ao Vision da Apple e leva os lados dele à borda do papel. Aqui, no lugar do Vision, fica a caixa mais
+pequena à volta da maior região acima do nível que melhor separa em dois os cinzentos da imagem, ou, para uma capa
+escura na luz do candeeiro, o livro que o teste do tapete vazio achou, dentro dos seus lados nítidos; os lados são
+depois levados à borda como o Mac leva os do Vision (`QuadRefiner`, portado).
 
 ## Para testes e scripts
 
@@ -131,7 +170,7 @@ copista-cli process ~/Copista/o-meu-livro/*.jpg --book ~/Pictures/Copista/o-meu-
 - `COPISTA_MINI_SNAPSHOT=ficheiro.png`, e depois `SIGHUP`, grava a janela tal como o GTK a desenha, ao dobro do
   tamanho.
 
-O Auto está em `autocapture.py` e o teste do tapete vazio em `emptymat.py`, que só precisam do NumPy. Têm um teste
+O Auto está em `autocapture.py` e a procura do papel em `emptymat.py`, que só precisam do NumPy. Têm um teste
 próprio, com páginas, mãos, capas, mudanças de luz e o tapete vazio simulados, e as imagens do próprio teste do
 tapete vazio do Copista para Mac; precisa do NumPy e do Pillow, e de nenhum scanner nem ecrã:
 
@@ -142,12 +181,32 @@ python3 test_auto.py PASTA        # três fotogramas verdadeiros seguidos, 0001.
 
 Mostra cada caso e acaba com «24 of 24 as expected»; sai com 0 quando todos passam.
 
+O contorno, a página endireitada e o livro em disco têm o deles, também sem scanner nem ecrã:
+
+```sh
+python3 test_outline.py           # acaba com «84 of 84 as expected»
+python3 test_outline.py PASTA     # também o que a PASTA tiver: as respostas do Copista para Mac nas imagens cinzentas
+                                  # que ele analisou (mac-*.json e os .pgm), fotografias verdadeiras (answers.json)
+```
+
+Faz as imagens dos próprios testes do Copista para Mac, píxel a píxel, e compara os cantos achados aqui com os
+cantos por onde o Copista para Mac corta cada uma (`test_outline_mac.json`, escrito num Mac por
+`python3 test_outline.py --mac /caminho/para/copista-cli`), a menos de um píxel da imagem em que a procura corre;
+depois o tamanho da página contra o da página do Mac, uma perspectiva conhecida desfeita, as bordas limpas, o
+contorno ao vivo quieto por cima do ruído, e a pasta do livro e o `book.json`, com um livro escrito pelo Mac
+alterado sem perder nada. As tolerâncias e as razões delas estão no princípio do ficheiro.
+
 ## Ficheiros
 
 - `copista_mini.py`: a app.
 - `autocapture.py`: o Auto, quando tirar uma fotografia.
-- `emptymat.py`: se o tapete está vazio, o teste do Copista para Mac.
+- `emptymat.py`: a procura do papel no tapete, e se o tapete está vazio, as do Copista para Mac.
+- `outline.py`: o contorno do papel, ao vivo e na fotografia, e a página endireitada por ele.
+- `book.py`: um livro em disco, como o Copista para Mac o guarda.
+- `pages.py`: da fotografia à página dela no livro, fora do fio da imagem ao vivo.
 - `test_auto.py`: o teste do Auto e do tapete vazio.
+- `test_outline.py`, `test_outline_mac.json`: o teste do contorno, da página e do livro, e as respostas do Copista
+  para Mac para ele.
 - `install.sh`, `copista-mini.desktop`, `copista-mini.svg`: a instalação para um utilizador, a entrada do menu, o
   ícone.
 - `shutter.wav`: o som do disparador, o mesmo do Copista para Mac.

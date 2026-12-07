@@ -1,9 +1,10 @@
-"""Copista mini's Auto: when to take a picture. Needs only NumPy, so it can be tested without a scanner or a screen.
+"""Copista mini's Auto: when to take a picture, and the small grey picture it and the outline look at. Needs only
+NumPy, so it can be tested without a scanner or a screen.
 
-A port of Copista for Mac's AutoCaptureDetector (in the Copista repository,
-CopistaKit/Sources/CopistaKit/Detection/AutoCapture.swift), in its default mode («at every movement»), with its
-states and its thresholds. As on the Mac, whether the mat is empty is measured outside it (emptymat.py) and it is
-only told the answer, as the Mac's camera tells it in a StillScene.
+A port of Copista for Mac's FrameSampler and AutoCaptureDetector (in the Copista repository,
+CopistaKit/Sources/CopistaKit/Detection/AutoCapture.swift), the detector in its default mode («at every movement»),
+with its states and its thresholds. As on the Mac, whether the mat is empty is measured outside it (emptymat.py) and
+it is only told the answer, as the Mac's camera tells it in a StillScene.
 """
 
 import math
@@ -11,22 +12,54 @@ import time
 
 import numpy as np
 
-# Auto looks at a small grey picture, each sample the mean of 16 x 16 pixels of the full frame (Copista for Mac's
-# FrameSampler: with 16 x 16 blocks the scanner's noise between frames stays under 0.01 % of the samples).
-SAMPLE_BLOCK = 16
+# Auto and the outline look at a small grey picture about this wide (Copista for Mac's FrameSampler, targetWidth):
+# each sample is the mean green of a whole block of pixels of the full frame, 15 x 15 on a 5104-wide one, which makes
+# a picture of 340 x 255. Whole blocks matter: with them the scanner's noise between frames stays under 0.01 % of the
+# samples.
+SAMPLE_WIDTH = 320
 
 
 def log(text):
     print(time.strftime("%H:%M:%S ") + text, flush=True)
 
 
-def sample(rgb, view_scale):
-    """The analysis frame of a frame decoded at 1/view_scale: the mean green of blocks of SAMPLE_BLOCK pixels of the
-    full frame."""
-    k = SAMPLE_BLOCK // view_scale
+def sample(rgb, view_scale=1):
+    """FrameSampler.sample: the analysis frame of a frame (an RGB array) decoded at 1/view_scale of the full frame.
+
+    The Mac samples the full frame: the rounded mean green of each block of `step` x `step` pixels, `step` being the
+    frame's width over SAMPLE_WIDTH, a whole number. Here the frame for the glass is decoded at 1/4 (the full frame
+    costs too much to decode ten times a second on an old laptop), so a block of the full frame is `step` / 4 of its
+    pixels each way, not a whole number of them (3.75): each sample is the mean over the very same place of the
+    picture, every pixel counting for the part of it that lies inside the block. So the samples fall where the Mac's
+    fall, one for one. A frame at full size (view_scale 1) is summed as the Mac sums it, to the level."""
     g = rgb[:, :, 1]
-    h, w = g.shape[0] // k * k, g.shape[1] // k * k
-    return g[:h, :w].reshape(h // k, k, w // k, k).mean(axis=(1, 3)).round().astype(np.uint8)
+    h, w = g.shape
+    step = max(1, w * view_scale // max(1, SAMPLE_WIDTH))
+    ow, oh = max(1, w * view_scale // step), max(1, h * view_scale // step)
+    if step % view_scale == 0:  # whole pixels
+        k = step // view_scale
+        sums = g[:oh * k, :ow * k].reshape(oh, k, ow, k).sum(axis=(1, 3), dtype=np.uint32)
+        return np.minimum(255, (sums + k * k // 2) // (k * k)).astype(np.uint8)
+    # A block is p / q pixels of this frame each way (15 / 4): every p pixels make q samples, each pixel counting for
+    # the part of it inside each sample's stretch.
+    shared = math.gcd(step, view_scale)
+    p, q = step // shared, view_scale // shared
+    span = p / q
+    weights = np.zeros((p, q), np.float32)
+    for j in range(q):
+        for i in range(p):
+            weights[i, j] = max(0.0, min((j + 1) * span, i + 1) - max(j * span, i))
+
+    def over_spans(values, n):
+        """The sum of `values` (rows x pixels) over each of the first `n` stretches of `span` pixels of every row."""
+        rows, size = values.shape
+        groups = -(-n // q)
+        padded = np.zeros((rows, groups * p), np.float32)
+        padded[:, :min(size, groups * p)] = values[:, :groups * p]
+        return (padded.reshape(rows * groups, p) @ weights).reshape(rows, groups * q)[:, :n]
+
+    sums = over_spans(np.ascontiguousarray(over_spans(g, ow).T), oh).T
+    return np.minimum(255, np.floor(sums / np.float32(span * span) + np.float32(0.5))).astype(np.uint8)
 
 
 class AutoCapture:

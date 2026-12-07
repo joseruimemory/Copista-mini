@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Copista mini: a scanning station for Linux, for an overhead book scanner that works as a standard USB camera (UVC).
 
-One window: the live picture on the glass and, under it, on the plate, the book's name, the shutter, the count of
-photographs and Auto. Each photograph is the scanner's own JPEG frame at full resolution (WIDTH x HEIGHT), written
-untouched to BASE/<book>/0001.jpg, 0002.jpg...
+One window: the live picture on the glass, with the outline of the paper drawn on it, and under it, on the plate, the
+book's name, the shutter, the count of photographs and Auto. Each photograph is the scanner's own JPEG frame at full
+resolution (WIDTH x HEIGHT), written untouched to BASE/<book>/originals/c0001.jpg, c0002.jpg... and its page, the cover
+or the sheet straightened along its outline, is written beside it to pages/c0001.jpg: a book as Copista for Mac keeps
+it (book.py), so that it goes from one to the other.
 
 Design: Copista for Mac's design system (Copista/DesignSystem), in GTK CSS, points mapped 1:1 to pixels.
-Auto: see autocapture.py, and emptymat.py for the empty mat. The window speaks European Portuguese or English, as
-the system does (TEXT, --lang).
+Auto: see autocapture.py, and emptymat.py for the empty mat. The outline and the straightened page: outline.py and
+pages.py. The window speaks European Portuguese or English, as the system does (TEXT, --lang).
 
 Signals, for testing and scripting: SIGUSR1 takes a picture, SIGUSR2 switches Auto.
 """
@@ -16,7 +18,6 @@ import argparse
 import io
 import math
 import os
-import re
 import signal
 import subprocess
 import sys
@@ -27,19 +28,24 @@ from pathlib import Path
 import gi
 
 gi.require_version("Gdk", "4.0")
+gi.require_version("Gsk", "4.0")
 gi.require_version("Gst", "1.0")
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gdk, Gio, GLib, Gst, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gsk, Gst, Gtk  # noqa: E402
 
 import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import outline  # noqa: E402
 from autocapture import AutoCapture, log, sample  # noqa: E402
+from book import Book  # noqa: E402
 from emptymat import shows_empty_mat  # noqa: E402
+from pages import PageMaker  # noqa: E402
 
-VERSION = "0.0.1"
+VERSION = "0.0.2"
+APPLICATION = f"Copista mini {VERSION}"  # written into each book.json it makes
 
 # Where the books go: one folder per book. This is the only place that says where.
 BASE = Path.home() / "Copista"
@@ -52,7 +58,8 @@ STATE = Path(GLib.get_user_config_dir()) / "copista-mini" / "livro"  # the last 
 # scanner this was tested with; another scanner needs its own (v4l2-ctl --list-formats-ext lists them).
 WIDTH, HEIGHT, FPS = 5104, 3828, 10
 # The glass shows each frame decoded at 1/4 by libjpeg's DCT scaling (1276 x 957): measured on a 2017 dual-core
-# laptop i5, 40 ms a frame and 41 % of one core at 10 frames a second, against 68 ms and 69 % at 1/2.
+# laptop i5, 40 ms a frame and 41 % of one core at 10 frames a second, against 68 ms and 69 % at 1/2. The outline and
+# Auto look at that frame sampled where Copista for Mac samples the full one (autocapture.sample).
 VIEW_SCALE = 4
 
 
@@ -79,6 +86,8 @@ TEXT = {
         "opening": "A abrir o scanner",
         "no_v4l2src": "Falta o v4l2src do GStreamer",
         "not_saved": "Não gravou: {reason}",
+        "no_page": "Não se encontrou nenhuma página na fotografia.",
+        "kept_whole": "Não se encontrou nenhuma página na fotografia; ficou inteira.",
         "scanning": "A digitalizar",
         "app_scanning": "Copista mini a digitalizar",
     },
@@ -98,6 +107,8 @@ TEXT = {
         "opening": "Opening the scanner",
         "no_v4l2src": "GStreamer's v4l2src is missing",
         "not_saved": "Not saved: {reason}",
+        "no_page": "No book was found in the picture.",
+        "kept_whole": "No book was found in the picture; it was kept whole.",
         "scanning": "Scanning",
         "app_scanning": "Copista mini is scanning",
     },
@@ -122,36 +133,9 @@ def tr(key, **values):
 # MARK: - Books
 
 
-def folder_name(book):
-    """The book's name as a folder name: slashes become dashes, no leading dot."""
-    return re.sub(r"[/\x00]", "-", book.strip()).lstrip(".").strip()
-
-
-def photo_numbers(folder):
-    if not folder.is_dir():
-        return []
-    return [int(m.group(1)) for p in folder.iterdir() if (m := re.fullmatch(r"(\d{4,})\.jpg", p.name))]
-
-
-def save_photo(data, book):
-    """Writes the frame's JPEG bytes, untouched, as the next number in the book's folder. Never overwrites."""
-    folder = BASE / folder_name(book)
-    folder.mkdir(parents=True, exist_ok=True)
-    n = max(photo_numbers(folder), default=0) + 1
-    while True:
-        path = folder / f"{n:04d}.jpg"
-        try:
-            f = open(path, "xb")  # "x" fails if the name is taken: nothing is overwritten (on any filesystem)
-        except FileExistsError:
-            n += 1
-            continue
-        try:
-            with f:
-                f.write(data)
-        except OSError:
-            path.unlink(missing_ok=True)  # a half-written photograph is not a photograph
-            raise
-        return path
+def book_named(name):
+    """The book of that name in BASE (book.py): its folder, its photographs and its pages."""
+    return Book(BASE, name, APPLICATION)
 
 
 # MARK: - The scanner
@@ -362,12 +346,24 @@ button.key:checked .keylight { background: #E37355; box-shadow: 0 0 2.5px alpha(
 """
 
 COLUMN, GUTTER, MARGIN = 60, 20, 20
-PLATE_PADDING = 20  # .plate's horizontal padding, in the CSS
+LEAST_COLUMNS = 11  # the nine of the plate and, for its padding of 20 (.plate, in the CSS), one more on each side
 
 
 def span(n):
     """The width of n columns and the gutters between them: 60, 140, 220, 300."""
     return n * COLUMN + (n - 1) * GUTTER
+
+
+def panel(n):
+    """The width of a panel that holds n columns between its margins (Columns.panel): 900 for 11."""
+    return span(n) + 2 * MARGIN
+
+
+def odd_columns(width):
+    """The largest odd number of whole columns that fits a panel this wide (Columns.oddCount), LEAST_COLUMNS at
+    least."""
+    whole = int((width - 2 * MARGIN + GUTTER) // (COLUMN + GUTTER))
+    return max(LEAST_COLUMNS, whole if whole % 2 == 1 else whole - 1)
 
 
 def printed(text, lit=False, glass=False):
@@ -378,6 +374,62 @@ def printed(text, lit=False, glass=False):
     if glass:
         label.add_css_class("glass")
     return label
+
+
+class OddColumns(Gtk.Widget):
+    """A panel laid out on the largest odd number of columns that fits the window, centred (Copista for Mac's
+    OddColumns): its content, which keeps its own margins of 20, is exactly panel(n) wide, and the rest of the width
+    is split equally on both sides. The glass and the plate are then whole columns wide, the glass's left edge is the
+    start of the first column, and the nine columns of the plate, centred on the shutter, fall on the same columns:
+    with a glass as wide as the window, they did not."""
+
+    def __init__(self, child):
+        super().__init__(hexpand=True, vexpand=True)
+        self.child = child
+        child.set_parent(self)
+        self.connect("destroy", lambda *_: child.unparent())
+
+    def do_measure(self, orientation, for_size):
+        minimum, natural, _, _ = self.child.measure(orientation, for_size)
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            minimum = max(minimum, panel(LEAST_COLUMNS))
+        return minimum, max(minimum, natural), -1, -1
+
+    def do_size_allocate(self, width, height, baseline):
+        place = Gdk.Rectangle()
+        place.width, place.height = panel(odd_columns(width)), height
+        place.x, place.y = (width - place.width) // 2, 0
+        self.child.size_allocate(place, -1)
+
+
+class OutlineView(Gtk.Widget):
+    """Drawn over the live picture: the outline of what will be cut, as the paper lies, in the one light and one
+    point wide (Copista for Mac's PreviewOverlay). Clicks go through it to the glass."""
+
+    LIGHT = Gdk.RGBA(red=0xE3 / 255, green=0x73 / 255, blue=0x55 / 255, alpha=1)  # Palette.light, #E37355
+    LINE = 1  # Stroke.line
+
+    def __init__(self):
+        super().__init__(can_target=False)
+        self.corners = None  # as fractions of the picture's width and height, or None: nothing to outline
+
+    def show_outline(self, corners):
+        if corners != self.corners:
+            self.corners = corners
+            self.queue_draw()
+
+    def do_snapshot(self, snapshot):
+        if not self.corners or not hasattr(Gsk, "PathBuilder"):  # paths came with GTK 4.14
+            return
+        w, h = self.get_width(), self.get_height()
+        # Each corner on the middle of a pixel, so that an upright side is one sharp line.
+        points = [(math.floor(x * w) + 0.5, math.floor(y * h) + 0.5) for x, y in self.corners]
+        path = Gsk.PathBuilder.new()
+        path.move_to(*points[0])
+        for point in points[1:]:
+            path.line_to(*point)
+        path.close()
+        snapshot.append_stroke(path.to_path(), Gsk.Stroke.new(self.LINE), self.LIGHT)
 
 
 # MARK: - The window
@@ -391,8 +443,7 @@ class Station(Gtk.ApplicationWindow):
         super().__init__(application=app, title="Copista mini")
         self.add_css_class("copista")
         self.set_default_size(1188, 840)  # an A4 sheet lying down (297 x 210 mm), at 4 points a millimetre
-        self.set_size_request(span(9) + 2 * MARGIN + 2 * PLATE_PADDING, 480)  # the nine columns, the window's margins
-        # and the plate's padding
+        self.set_size_request(panel(LEAST_COLUMNS), 480)
 
         self.lock = threading.Lock()
         self.book = ""
@@ -403,16 +454,25 @@ class Station(Gtk.ApplicationWindow):
         self.view = None  # the newest frame for the glass, waiting for the main thread
         self.view_queued = False
         self.auto_state = "idle"
-        # Whether the mat was empty when last measured, and when: as Copista for Mac's FrameHub, twice a second, but
-        # only while Auto is on, the only thing here that uses it.
+        # What lay on the mat when it was last looked at (outline.on_frame), and when: twice a second, as Copista for
+        # Mac's FrameHub. Whether the mat was empty, for Auto, and the paper's outline as the glass shows it.
         self.empty_mat = False
-        self.empty_mat_time = -math.inf
+        self.looked = -math.inf
+        self.outline = None
+        # The pages, made one at a time beside the photographs. With no book found in a picture, said on the glass as
+        # Copista for Mac says it on its status row: kept whole (taken by hand), or no page (the empty mat, by Auto).
+        self.pages = PageMaker(
+            on_error=lambda capture, e: GLib.idle_add(self._status_once, tr("not_saved", reason=e.strerror or str(e))),
+            on_done=lambda capture, record: "page-not-found" in record.get("notes", ()) and GLib.idle_add(
+                self._status_once, tr("kept_whole" if record["pages"] else "no_page")))
 
-        # The glass.
+        # The glass: the picture, the outline of what will be cut, and the flash of a picture taken.
         self.picture = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.FILL)
+        self.outline_view = OutlineView()
         self.flash = Gtk.Box(visible=False)
         self.flash.add_css_class("flash")
         sheet = Gtk.Overlay(child=self.picture)
+        sheet.add_overlay(self.outline_view)
         sheet.add_overlay(self.flash)
         frame = Gtk.AspectFrame(ratio=WIDTH / HEIGHT, obey_child=False, child=sheet, hexpand=True, vexpand=True)
         self.message = printed("", glass=True)
@@ -469,7 +529,7 @@ class Station(Gtk.ApplicationWindow):
         bar = Gtk.Box(spacing=GUTTER, halign=Gtk.Align.CENTER)
         for widget in (book_column, self.shutter, count_column, auto_column):
             bar.append(widget)
-        bar.set_size_request(-1, COLUMN)
+        bar.set_size_request(span(9), COLUMN)
         plate = Gtk.Box(margin_top=GUTTER - 8)
         plate.add_css_class("plate")
         bar.set_hexpand(True)
@@ -485,7 +545,7 @@ class Station(Gtk.ApplicationWindow):
                        margin_start=MARGIN, margin_end=MARGIN)
         root.append(well)
         root.append(bottom)
-        self.set_child(root)
+        self.set_child(OddColumns(root))
 
         window_keys = Gtk.EventControllerKey()
         window_keys.connect("key-pressed", self._window_key)
@@ -499,11 +559,19 @@ class Station(Gtk.ApplicationWindow):
 
     @staticmethod
     def _column(label, control, width):
-        """A printed label over its control: the label on the plate's top line, the control centred on the shutter."""
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.START, margin_top=1)
-        label.set_size_request(width, 12)
+        """A printed label over its control, on a column of fixed width: the label on the plate's top line, the control
+        centred on the shutter. The label is laid over a line of its own height and takes no room of its own, so that
+        whatever it says, and however long, nothing on the plate moves (a state longer than its two columns, «Waiting
+        for the book», runs a few pixels into the plate's margin)."""
+        height = Gtk.Label()  # an empty line of the printed letter's height
+        height.add_css_class("printed")
+        line = Gtk.Overlay(child=height)
+        line.set_size_request(width, 12)
+        label.set_halign(Gtk.Align.START)
         label.set_valign(Gtk.Align.END)
-        box.append(label)
+        line.add_overlay(label)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.START, margin_top=1)
+        box.append(line)
         box.append(control)
         box.set_size_request(width, -1)
         return box
@@ -512,7 +580,7 @@ class Station(Gtk.ApplicationWindow):
 
     def _book_changed(self, entry):
         with self.lock:
-            self.book = folder_name(entry.get_text())
+            self.book = entry.get_text().strip()
         self._update_count()
         self._update_ready()
 
@@ -523,7 +591,7 @@ class Station(Gtk.ApplicationWindow):
         self._remember()
 
     def _update_count(self):
-        n = len(photo_numbers(BASE / self.book)) if self.book else 0
+        n = book_named(self.book).photographs() if self.book else 0
         self.count.set_label(str(n))
 
     def _remember(self):
@@ -569,7 +637,7 @@ class Station(Gtk.ApplicationWindow):
             self.auto_on = key.get_active()
             if self.auto_on:
                 self.auto.arm()
-                self.empty_mat_time = -math.inf  # measured again on the next frame
+                self.looked = -math.inf  # the mat is looked at again on the next frame
         self._show_auto_state("idle" if self.auto_on else None)
 
     def _show_auto_state(self, state):
@@ -582,25 +650,31 @@ class Station(Gtk.ApplicationWindow):
             self.auto_label.remove_css_class("lit")
 
     def _frame(self, data, rgb, t):
-        """On the streaming thread: Auto, the photograph, and the newest frame for the glass."""
+        """On the streaming thread: the outline, Auto, the photograph, and the newest frame for the glass."""
         frame = sample(rgb, VIEW_SCALE)
         reason = None
-        # The empty mat, twice a second, outside the lock (it takes some tens of milliseconds).
-        fresh = None
-        if self.auto_on and self.book and t - self.empty_mat_time >= 0.5:
-            self.empty_mat_time = t
-            fresh = shows_empty_mat(frame)
+        # What lies on the mat, twice a second as Copista for Mac's FrameHub looks, outside the lock (it takes some
+        # tens of milliseconds): whether it is empty, and the outline of the paper.
+        seen = None
+        if t - self.looked >= 0.5:
+            self.looked = t
+            seen = outline.on_frame(frame)
         with self.lock:
             book = self.book
             state = None
-            if fresh is not None:
-                self.empty_mat = fresh
+            drawn = self.outline
+            if seen is not None:
+                self.empty_mat = seen.empty
+                # The outline shown stays where it is while the new one is within its reach: it moves when the paper
+                # moves, not with the noise of the measurement.
+                self.outline = outline.steadied(seen.corners, self.outline)
+            redraw = self.outline is not drawn
             if self.auto_on and book:  # without a book's name nothing can be saved, so Auto waits for one
                 # Just before a picture the mat is measured on that very frame (unless it just was): the last
                 # measurement may be from before the book was laid down or lifted away.
                 state, capture = self.auto.ingest(
                     frame, t, empty_mat=self.empty_mat,
-                    empty_mat_now=lambda: fresh if fresh is not None else shows_empty_mat(frame))
+                    empty_mat_now=lambda: seen.empty if seen is not None else shows_empty_mat(frame))
                 if capture:
                     reason = "auto"
             else:
@@ -617,16 +691,27 @@ class Station(Gtk.ApplicationWindow):
             self.view_queued = True
         if reason:
             try:
-                path = save_photo(data, book)
+                # The photograph first, untouched, in the book; its page is made after it, off this thread.
+                into = book_named(book)
+                capture, path = into.add_original(data)
                 log(f"photo: {path} ({reason})")
-                GLib.idle_add(self._taken, path)
+                self.pages.add(into, capture, data, by_auto=reason == "auto")
+                GLib.idle_add(self._taken, into.folder)
             except OSError as e:
                 print(f"photo not saved: {e}", file=sys.stderr, flush=True)
-                GLib.idle_add(self._status_once, tr("not_saved", reason=e.strerror))
+                GLib.idle_add(self._status_once, tr("not_saved", reason=e.strerror or str(e)))
+        if redraw:
+            GLib.idle_add(self._show_outline)
         if state is not None:
             GLib.idle_add(self._auto_state_main, state)
         if queue:
             GLib.idle_add(self._show_view)
+
+    def _show_outline(self):
+        with self.lock:
+            corners = self.outline
+        self.outline_view.show_outline(corners)
+        return False
 
     def _auto_state_main(self, state):
         if self.auto_on and state != self.auto_state:
@@ -647,7 +732,7 @@ class Station(Gtk.ApplicationWindow):
                 self._update_ready()
         return False
 
-    def _taken(self, path):
+    def _taken(self, folder):
         """The glass flashes, the tock sounds, the count ticks and lights up for a moment."""
         self.flash.set_visible(True)
         GLib.timeout_add(180, lambda: self.flash.set_visible(False))
@@ -657,7 +742,7 @@ class Station(Gtk.ApplicationWindow):
                                  start_new_session=True)
             except OSError:
                 pass
-        if path.parent.name == self.book:
+        if self.book and folder == book_named(self.book).folder:
             self._update_count()
         self.count_label.add_css_class("lit")
         GLib.timeout_add(600, lambda: self.count_label.remove_css_class("lit"))
@@ -668,6 +753,10 @@ class Station(Gtk.ApplicationWindow):
         if text:
             self.live = False
             self.picture.set_paintable(None)
+            with self.lock:
+                self.outline = None  # no picture, nothing outlined
+                self.looked = -math.inf
+            self.outline_view.show_outline(None)
             self.message.set_label(text.upper())
             self._update_ready()
 
@@ -678,6 +767,7 @@ class Station(Gtk.ApplicationWindow):
 
     def _closing(self, *_):
         self.scanner.stop()
+        self.pages.finish()  # the pages still being made are written before the station closes
         self._remember()
         return False
 
