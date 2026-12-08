@@ -40,11 +40,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import outline  # noqa: E402
 from autocapture import AutoCapture, log, sample  # noqa: E402
+from awake import CHECK_SECONDS, KeepAwake  # noqa: E402
 from book import Book  # noqa: E402
 from emptymat import shows_empty_mat  # noqa: E402
 from pages import PageMaker  # noqa: E402
 
-VERSION = "0.0.2"
+VERSION = "0.0.3"
 APPLICATION = f"Copista mini {VERSION}"  # written into each book.json it makes
 
 # Where the books go: one folder per book. This is the only place that says where.
@@ -450,6 +451,8 @@ class Station(Gtk.ApplicationWindow):
         self.auto = AutoCapture()
         self.auto_on = False
         self.shot_wanted = False
+        # The session held awake while a book is being scanned (awake.py); the App gives it the inhibits.
+        self.awake = None
         self.live = False
         self.view = None  # the newest frame for the glass, waiting for the main thread
         self.view_queued = False
@@ -625,6 +628,8 @@ class Station(Gtk.ApplicationWindow):
             self.ready.add_css_class("off")
 
     def take_picture(self):
+        if self.awake:
+            self.awake.activity()  # a press of the shutter: someone is scanning
         if not self.book or not self.live:
             if not self.book:
                 self.entry.grab_focus()
@@ -639,6 +644,8 @@ class Station(Gtk.ApplicationWindow):
                 self.auto.arm()
                 self.looked = -math.inf  # the mat is looked at again on the next frame
         self._show_auto_state("idle" if self.auto_on else None)
+        if self.awake:
+            self.awake.set_auto(self.auto_on)
 
     def _show_auto_state(self, state):
         self.auto_state = state
@@ -734,6 +741,8 @@ class Station(Gtk.ApplicationWindow):
 
     def _taken(self, folder):
         """The glass flashes, the tock sounds, the count ticks and lights up for a moment."""
+        if self.awake:
+            self.awake.activity()  # a photograph, by hand or by Auto
         self.flash.set_visible(True)
         GLib.timeout_add(180, lambda: self.flash.set_visible(False))
         if SOUND.exists():
@@ -842,22 +851,32 @@ class App(Gtk.Application):
         self.window = Station(self, self.book, self.device)
         self._follow_scheme()
         self.window.present()
-        # While the station is open the screen must not go to the screensaver or lock: with Auto, nobody touches
-        # the keyboard. Released when the window closes (and by the system if the app dies).
-        # Two ways, because each covers what the other does not: GTK's (the Wayland protocol, honoured by Hyprland
-        # only while the window is on screen) and org.freedesktop.ScreenSaver, which Omarchy's shell serves and
-        # honours whatever is on screen (it drops the inhibit by itself if this process dies).
-        cookie = self.inhibit(self.window, Gtk.ApplicationInhibitFlags.IDLE, tr("app_scanning"))
-        saver = screensaver_inhibit()
-        log(f"idle inhibit: gtk {'on' if cookie else 'refused'}, screensaver {'on' if saver else 'refused'}")
+        # While a book is being scanned the session must not start the screensaver nor lock: with Auto, nobody
+        # touches the keyboard. But only then (awake.py): with Auto on, and for AWAKE_MINUTES after the last
+        # photograph, shutter press or Auto switched on; then the session's idle chain runs as configured, and the
+        # next photograph, press or Auto holds it again. Released too when the window closes (and by the system if the
+        # app dies). Two inhibits, because each covers what the other does not: GTK's (the Wayland protocol, honoured
+        # by Hyprland only while the window is on screen) and org.freedesktop.ScreenSaver, which Omarchy's shell
+        # serves and honours whatever is on screen (it drops the inhibit by itself if this process dies). Omarchy's
+        # idle service waits for both to be let go (its IdleMonitor respects Wayland's inhibitors).
+        held = {}
 
-        def release(*_):
-            if cookie:
-                self.uninhibit(cookie)
-            screensaver_uninhibit(saver)
-            return False
+        def hold():
+            held["gtk"] = self.inhibit(self.window, Gtk.ApplicationInhibitFlags.IDLE, tr("app_scanning"))
+            held["saver"] = screensaver_inhibit()
+            log(f"idle inhibit: gtk {'on' if held['gtk'] else 'refused'}, "
+                f"screensaver {'on' if held['saver'] else 'refused'}")
 
-        self.window.connect("close-request", release)
+        def release():
+            if held.get("gtk"):
+                self.uninhibit(held["gtk"])
+            screensaver_uninhibit(held.get("saver"))
+            held.clear()
+            log("idle inhibit: released")
+
+        self.window.awake = KeepAwake(hold, release)
+        GLib.timeout_add_seconds(CHECK_SECONDS, self.window.awake.check)
+        self.window.connect("close-request", lambda *_: (self.window.awake.close(), False)[1])
         if self.book:
             GLib.idle_add(lambda: self.window.leave_field())
         else:

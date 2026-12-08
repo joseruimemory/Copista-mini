@@ -7,7 +7,7 @@ the rest of the processing (splitting the pages of an open book, flattening them
 job. It lets an old laptop sit by the scanner and photograph covers and pages in bulk, without tying up a Mac. Copista
 mini has a repository of its own, Copista-mini, apart from Copista for Mac's.
 
-**Status: version 0.0.2, an early version.** Since 0.0.1 it outlines and straightens covers and loose sheets lying at an angle, also in the light of a desk lamp. It has been tested on one laptop (Omarchy, an Arch Linux with Hyprland)
+**Status: version 0.0.3, an early version.** New in 0.0.3: an open book held flat by glass weights on its page edges keeps its top and bottom (the book's own rows above or below the weights were taken for a ruler, and the page numbers and first lines were cut off), and the screen is kept awake only while scanning: with Auto on, or for 10 minutes after the last photograph or shutter press. Since 0.0.2 it outlines and straightens covers and loose sheets lying at an angle, also in the light of a desk lamp. It has been tested on one laptop (Omarchy, an Arch Linux with Hyprland)
 with one book scanner. Auto has so far been proven only on simulated sequences (the tests below), not yet on a
 run of real books; the outline and the straightened page, on photographs and on recorded frames of that scanner, not
 yet live on it. Expect rough edges.
@@ -44,8 +44,10 @@ yet live on it. Expect rough edges.
   words: «A Horta Familiar» is `a-horta-familiar`), a number is never used twice, and a file is never overwritten.
   The count of photographs in the book is shown beside the shutter. (Photographs taken with version 0.0.1, which
   kept them as `<book>/0001.jpg`, stay where they are, and are not counted.)
-- **The screen stays awake** while the window is open: with Auto on nobody touches the keyboard, and the session
-  must not lock or blank in the middle of a book.
+- **The screen stays awake while a book is being scanned**: with Auto on nobody touches the keyboard, and the
+  session must not lock or blank in the middle of a book. It is held awake while Auto is on and for 10 minutes after
+  the last photograph, shutter press or Auto switched on (`awake.py`); then the session's own screensaver and lock
+  run as configured, and the next photograph, press or Auto holds it again.
 - Light and dark, following the system. The design is Copista for Mac's.
 
 The window is in English, or in European Portuguese when the system's language is Portuguese (`--lang` chooses),
@@ -148,11 +150,13 @@ surrounds, its box with a ruler, the lamp's light and things beside it taken off
 `FrameHub` for the live outline and its `CapturePipeline` for the page, step by step). On the same pixels the answer
 is the Mac's: the same corners, to a hundredth of a pixel, and the same page. The live frame is decoded at a quarter
 of its size and sampled where the Mac samples the full one (blocks of 15 × 15 pixels), and the outline is held within
-the Mac's 0.8 %. Two things in it are newer than the Copista for Mac that is published (0.2.3), were written for it
-first (6 Dec 2026, waiting there to be tried) and are ported here as they are: a cover turned far from straight is
-measured along its own sides (no row of its upright box is covered to three quarters, and a cover lying at 20° passed
-for the empty mat), and a tilted cover with the lamp's light joined to it is the paper found above that light (whole
-rows only take the light off a cover lying straight). One step cannot be ported: where the Mac finds no paper that
+the Mac's 0.8 %. Three things in it came with Copista for Mac 0.2.4, written for it first and ported here as they
+are: a cover turned far from straight
+is measured along its own sides (no row of its upright box is covered to three quarters, and a cover lying at 20°
+passed for the empty mat); a tilted cover with the lamp's light joined to it is the paper found above that light
+(whole rows only take the light off a cover lying straight); and glass weights standing on the page edges no longer
+make the book's own rows above or below them pass for a ruler (an open book lost its page numbers and first line).
+One step cannot be ported: where the Mac finds no paper that
 way and the mat is not empty (a cover too dark for it, a booklet under 3 % of the picture) it asks Apple's Vision for
 the document's corners and moves its sides onto the paper's edge. Here Vision's place is taken by the smallest box around
 the largest region above the level that best splits the picture's greys in two, or, for a dark cover in the lamp's
@@ -180,7 +184,7 @@ It prints each case and ends with «24 of 24 as expected»; the exit status is 0
 The outline, the straightened page and the book on disk have theirs, without scanner or screen too:
 
 ```sh
-python3 test_outline.py           # ends with «84 of 84 as expected»
+python3 test_outline.py           # ends with «171 of 171 as expected»
 python3 test_outline.py FOLDER    # also what FOLDER holds: Copista for Mac's answers on the grey pictures it analysed
                                   # (mac-*.json and their .pgm), real photographs with their answers (answers.json)
 ```
@@ -200,7 +204,9 @@ anything. The tolerances and their reasons are at the top of the file.
 - `outline.py`: the outline of the paper, live and on the photograph, and the page straightened along it.
 - `book.py`: a book on disk as Copista for Mac keeps it.
 - `pages.py`: from a photograph to its page in the book, off the live view's thread.
+- `awake.py`: when the session is held awake (no screensaver, no lock), and when it is let go.
 - `test_auto.py`: the test of Auto and of the empty mat.
+- `test_awake.py`: the test of when the session is held awake, on a simulated clock (`python3 test_awake.py`).
 - `test_outline.py`, `test_outline_mac.json`: the test of the outline, the page and the book, and Copista for
   Mac's answers for it.
 - `install.sh`, `copista-mini.desktop`, `copista-mini.svg`: the install for one user, the menu entry, the icon.

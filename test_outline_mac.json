@@ -1,7 +1,7 @@
 {
  "note": "What Copista for Mac (copista-cli process --mode single --no-light) makes of the pictures of test_outline.py, each given to it as a PNG. Written by test_outline.py --mac.",
- "copista_cli_sha256": "47b037f3d4ad89ca",
- "written": "2026-12-06",
+ "copista_cli_sha256": "4f7b839e71d6ab43",
+ "written": "2026-12-08",
  "reads_our_book": true,
  "pictures": {
   "cover, wider ruler, turned 0": {
@@ -1158,6 +1158,336 @@
    "sharpness": 62.13751564206379,
    "glare": 0,
    "sha256": "a084457beea5b365"
+  },
+  "open book beside two glasses at 760 and 840, radius 0.08": {
+   "corners": [
+    [
+     400,
+     480
+    ],
+    [
+     1178,
+     480
+    ],
+    [
+     1178,
+     1058
+    ],
+    [
+     400,
+     1058
+    ]
+   ],
+   "engine": "vision",
+   "notes": [],
+   "own_outline": true,
+   "page": [
+    778,
+    578
+   ],
+   "sharpness": 4324.162035543531,
+   "glare": 0,
+   "sha256": "cb385b51243c9b7a"
+  },
+  "open book beside two glasses at 840 and 760, radius 0.07": {
+   "corners": [
+    [
+     400,
+     480
+    ],
+    [
+     1178,
+     480
+    ],
+    [
+     1178,
+     1058
+    ],
+    [
+     400,
+     1058
+    ]
+   ],
+   "engine": "vision",
+   "notes": [],
+   "own_outline": true,
+   "page": [
+    778,
+    578
+   ],
+   "sharpness": 4348.969407751435,
+   "glare": 0,
+   "sha256": "67f630496de06c8b"
+  },
+  "open book beside two glasses at 720 and 760, radius 0.08": {
+   "corners": [
+    [
+     400,
+     480
+    ],
+    [
+     1178,
+     480
+    ],
+    [
+     1178,
+     1058
+    ],
+    [
+     400,
+     1058
+    ]
+   ],
+   "engine": "vision",
+   "notes": [],
+   "own_outline": true,
+   "page": [
+    778,
+    578
+   ],
+   "sharpness": 4324.306003004871,
+   "glare": 0,
+   "sha256": "b509cfaabfa05571"
+  },
+  "open book beside two glasses at 760 and 920, radius 0.08": {
+   "corners": [
+    [
+     400,
+     480
+    ],
+    [
+     1178,
+     480
+    ],
+    [
+     1178,
+     1058
+    ],
+    [
+     400,
+     1058
+    ]
+   ],
+   "engine": "vision",
+   "notes": [],
+   "own_outline": true,
+   "page": [
+    778,
+    578
+   ],
+   "sharpness": 4324.6456185546995,
+   "glare": 0,
+   "sha256": "bfb94cc818c01531"
+  },
+  "open book beside two glasses at 770 and 770, radius 0.08": {
+   "corners": [
+    [
+     400,
+     480
+    ],
+    [
+     1178,
+     480
+    ],
+    [
+     1178,
+     1058
+    ],
+    [
+     400,
+     1058
+    ]
+   ],
+   "engine": "vision",
+   "notes": [],
+   "own_outline": true,
+   "page": [
+    778,
+    578
+   ],
+   "sharpness": 4326.159122635455,
+   "glare": 0,
+   "sha256": "4c1b0aa68ea5d822"
+  },
+  "open book beside two glasses at 800 and 800, radius 0.1": {
+   "corners": [
+    [
+     400,
+     480
+    ],
+    [
+     1178,
+     480
+    ],
+    [
+     1178,
+     1058
+    ],
+    [
+     400,
+     1058
+    ]
+   ],
+   "engine": "vision",
+   "notes": [],
+   "own_outline": true,
+   "page": [
+    778,
+    578
+   ],
+   "sharpness": 4249.9917221486285,
+   "glare": 0,
+   "sha256": "05f33e3aecc5bb20"
+  },
+  "open book beside two glasses at 760 and 840, radius 0.08, turned 0.3": {
+   "corners": [
+    [
+     400.52377553461525,
+     476.9619493539927
+    ],
+    [
+     1178.513110903113,
+     481.035529214837
+    ],
+    [
+     1175.4867238085526,
+     1059.0276061338495
+    ],
+    [
+     397.49738844005475,
+     1054.9540262730052
+    ]
+   ],
+   "engine": "vision",
+   "notes": [],
+   "own_outline": true,
+   "page": [
+    778,
+    576
+   ],
+   "sharpness": 1181.684053217087,
+   "glare": 0,
+   "sha256": "323e157fb37cab0c"
+  },
+  "open book beside two glasses at 840 and 760, radius 0.07, turned -0.4": {
+   "corners": [
+    [
+     398.984889799898,
+     482.71579609104464
+    ],
+    [
+     1176.965930488695,
+     477.28437557923047
+    ],
+    [
+     1181.0010989409168,
+     1055.2702901269486
+    ],
+    [
+     403.0200582521198,
+     1060.701710638763
+    ]
+   ],
+   "engine": "vision",
+   "notes": [],
+   "own_outline": true,
+   "page": [
+    778,
+    578
+   ],
+   "sharpness": 1356.70970899747,
+   "glare": 0,
+   "sha256": "6ca4dfd4f2b03eb2"
+  },
+  "open book beside two glasses at 720 and 760, radius 0.08, turned 0.7": {
+   "corners": [
+    [
+     400.57188681396633,
+     474.281446474393
+    ],
+    [
+     1180.5136751491189,
+     483.8107071258858
+    ],
+    [
+     1173.452248666346,
+     1061.7675707896271
+    ],
+    [
+     393.5104603311934,
+     1052.2383101381342
+    ]
+   ],
+   "engine": "vision",
+   "notes": [],
+   "own_outline": true,
+   "page": [
+    778,
+    576
+   ],
+   "sharpness": 1312.8897544811034,
+   "glare": 0,
+   "sha256": "bd481f2cc4624dbf"
+  },
+  "open book beside two glasses at 760 and 920, radius 0.08, turned 1.2": {
+   "corners": [
+    [
+     402.1592738440341,
+     470.85417319801894
+    ],
+    [
+     1179.988645587464,
+     487.14737586727057
+    ],
+    [
+     1167.8839268948836,
+     1065.0206109157311
+    ],
+    [
+     390.05455515145377,
+     1048.7274082464796
+    ]
+   ],
+   "engine": "vision",
+   "notes": [],
+   "own_outline": true,
+   "page": [
+    778,
+    576
+   ],
+   "sharpness": 1247.4909652783779,
+   "glare": 0,
+   "sha256": "a564c92da85b2a7f"
+  },
+  "open book beside two glasses at 770 and 770, radius 0.08, turned 0.5": {
+   "corners": [
+    [
+     400.5455452995016,
+     475.6076934670245
+    ],
+    [
+     1180.5158452895553,
+     482.41439115575616
+    ],
+    [
+     1175.4544547004984,
+     1062.3923065329755
+    ],
+    [
+     395.4841547104448,
+     1055.5856088442438
+    ]
+   ],
+   "engine": "vision",
+   "notes": [],
+   "own_outline": true,
+   "page": [
+    780,
+    578
+   ],
+   "sharpness": 1325.400901061756,
+   "glare": 0,
+   "sha256": "8453476880a4abfb"
   }
  }
 }

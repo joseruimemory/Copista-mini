@@ -626,7 +626,12 @@ def _soft_ends(first, last, y0, gray):
 
 
 def _ruler_bands(first, last):
-    """How many rows at the top and at the bottom of a region are a ruler laid against the paper."""
+    """How many rows at the top and at the bottom of a region are a ruler laid against the paper (the Mac's
+    rulerBands). The paper's sides are the least squares over the middle half of the rows. When a band is found that
+    way and something stands out beyond the sides (glass weights on the page edges, `_standing_out`), the bands are
+    found again on the straight lines most rows follow, which the glasses do not pull out, and the smaller is kept: a
+    book's own rows are given back, and nothing is taken that was not (c0032 of «Cultura do Tomateiro», an
+    open book under two glasses, lost its top 42 rows as a ruler)."""
     n = len(first)
     if n < 20 or len(last) != n:
         return 0, 0
@@ -646,37 +651,49 @@ def _ruler_bands(first, last):
         slope = num / den if den > 0 else 0.0
         return lambda r: mx + slope * (r - my)
 
-    left, right = line(first), line(last)
-    width = right(n // 2) - left(n // 2)
-    if not width > 8:
+    def bands(left, right):
+        width = right(n // 2) - left(n // 2)
+        if not width > 8:
+            return 0, 0
+        tolerance = max(2.0, 0.02 * width)
+
+        def band(rows):
+            def off(i):
+                return abs(first[i] - left(i)) > 2 * tolerance and abs(last[i] - right(i)) > 2 * tolerance
+
+            run = max(3, n // 50)
+            count = along = 0
+            for k, i in enumerate(rows):
+                along = 0 if off(i) else along + 1
+                if along == run:
+                    count = k + 1 - run
+                    break
+            if count < max(2, n // 50) or count > n // 5:
+                return 0
+            in_band = rows[:count]
+            if sum(1 for i in in_band if off(i)) * 5 < count * 4:
+                return 0
+
+            def straight(values, side):
+                offsets = sorted(values[i] - side(i) for i in in_band)
+                cut = len(offsets) // 10
+                return offsets[len(offsets) - 1 - cut] - offsets[cut] <= tolerance
+
+            return count if straight(first, left) or straight(last, right) else 0
+
+        return band(list(range(n))), band(list(range(n - 1, -1, -1)))
+
+    top, bottom = bands(line(first), line(last))
+    if top == 0 and bottom == 0:
         return 0, 0
-    tolerance = max(2.0, 0.02 * width)
-
-    def band(rows):
-        def off(i):
-            return abs(first[i] - left(i)) > 2 * tolerance and abs(last[i] - right(i)) > 2 * tolerance
-
-        run = max(3, n // 50)
-        count = along = 0
-        for k, i in enumerate(rows):
-            along = 0 if off(i) else along + 1
-            if along == run:
-                count = k + 1 - run
-                break
-        if count < max(2, n // 50) or count > n // 5:
-            return 0
-        in_band = rows[:count]
-        if sum(1 for i in in_band if off(i)) * 5 < count * 4:
-            return 0
-
-        def straight(values, side):
-            offsets = sorted(values[i] - side(i) for i in in_band)
-            cut = len(offsets) // 10
-            return offsets[len(offsets) - 1 - cut] - offsets[cut] <= tolerance
-
-        return count if straight(first, left) or straight(last, right) else 0
-
-    return band(list(range(n))), band(list(range(n - 1, -1, -1)))
+    # _standing_out takes a negative start for a row with no pixel, and a turned region's ends (_turned_box, which
+    # gives no empty row) are centred on the paper, negative on its left: they are shifted to start at 0 first.
+    shift = min(0, min(first))
+    out = _standing_out([x - shift for x in first], [x - shift for x in last])
+    if out is None:
+        return top, bottom
+    along_top, along_bottom = bands(lambda r: out.left.at(r) + shift, lambda r: out.right.at(r) + shift)
+    return min(top, along_top), min(bottom, along_bottom)
 
 
 class _SideLine:

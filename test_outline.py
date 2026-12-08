@@ -182,6 +182,29 @@ def lifted_mat():
     return img
 
 
+def book_under_two_glasses(left, right, radius):
+    """GlassWeightTests.bookUnderTwoGlasses: an open book on the black mat, and a glass weight standing on each page
+    edge at the heights given (a bright rim; inside it, the mat beside the book, a little lighter, and the page)."""
+    x0, y0, w, h = GLASSES_PAPER
+    img = fill(grey(1600, 1200, 20), x0, y0, w, h, 225)
+    fold = x0 + w // 2
+    y = y0 + 40
+    while y < y0 + h - 40:
+        fill(img, x0 + 40, y, fold - 80 - x0, 6, 60)
+        fill(img, fold + 40, y, x0 + w - 80 - fold, 6, 60)
+        y += 18
+    fill(img, fold - 4, y0, 8, h, 110)
+    r = radius * 1600
+    x, yy = np.arange(1600)[None, :], np.arange(1200)[:, None]
+    for cx, cy in ((x0 - 0.4 * r, left), (x0 + w + 0.4 * r, right)):
+        d = np.hypot(x - cx, yy - cy)
+        rim = (d <= r) & ((d > 0.75 * r) | (d < 0.15 * r))
+        hollow = (d <= r) & ~rim & (img == 20)
+        img[rim] = 235
+        img[hollow] = 60
+    return img
+
+
 def hand_alone():
     """An arm from the bottom edge, slanting to a palm (skin colour, as the Mac's luma sees it)."""
     img = grey(1600, 1200, 15)
@@ -198,6 +221,13 @@ FAR_FROM_STRAIGHT = (17.0, 20.0, -25.0, 30.0, 40.0, -44.0)  # testACoverTurnedFa
 BESIDE_THE_LAMP = (0.0, 2.0, 3.7, -5.0, 10.0, -15.0, 20.0, -30.0)  # testTheLampsLightIsNoPartOfATiltedCover
 # testTheDarkerHalfOfACoverIsNotTheLampsLight: the level of the cover's lower half, how far over the mat the lamp's
 # band rises, and the cover's tilt.
+GLASSES_PAPER = (400, 480, 780, 580)  # GlassWeightTests.testTheBookBesideTwoGlassesIsNotARuler: the open book
+# (the left glass's centre, the right one's, the radius as a fraction of the width): the first four lost the top or the
+# bottom as a ruler in version 0.0.2; the last two were found whole, and stay so.
+BESIDE_TWO_GLASSES = ((760, 840, 0.08), (840, 760, 0.07), (720, 760, 0.08), (760, 920, 0.08), (770, 770, 0.08), (800, 800, 0.1))
+# The same, turned a little (degrees, left, right, radius): found along the book's sides, with and without the glasses.
+BESIDE_TWO_GLASSES_TURNED = ((0.3, 760, 840, 0.08), (-0.4, 840, 760, 0.07), (0.7, 720, 760, 0.08), (1.2, 760, 920, 0.08),
+                             (0.5, 770, 770, 0.08))
 DARKER_HALF = ((75, 60.0, 0.0), (75, 60.0, 5.0), (75, 60.0, 20.0), (62, 35.0, 20.0))
 
 
@@ -281,6 +311,15 @@ def pictures():
     for lower_half, light, degrees in DARKER_HALF:
         add(f"cover with a darker half ({lower_half}) beside a lamp ({light:g}), turned {degrees:g}",
             lay_cover(mat_under_the_lamp(LAID[0][0] - 60, light=light), degrees, lower_half=lower_half), laid_corners(degrees))
+    # GlassWeightTests.testTheBookBesideTwoGlassesIsNotARuler: two glasses standing on the page edges of an open book
+    # are not a ruler's ends.
+    for left, right, radius in BESIDE_TWO_GLASSES:
+        add(f"open book beside two glasses at {left} and {right}, radius {radius:g}",
+            book_under_two_glasses(left, right, radius), box_corners(*GLASSES_PAPER))
+    for degrees, left, right, radius in BESIDE_TWO_GLASSES_TURNED:
+        add(f"open book beside two glasses at {left} and {right}, radius {radius:g}, turned {degrees:g}",
+            turned(book_under_two_glasses(left, right, radius), degrees),
+            turned_points(box_corners(*GLASSES_PAPER), degrees, (800, 600)))
     return out
 
 
@@ -468,6 +507,22 @@ def like_the_macs_tests():
         check(tall > 0.9 * LAID[1][1] and live_tall > 0.9 * LAID[1][1],
               f"{name}: {tall:.0f} px tall on the photograph, {live_tall:.0f} live (more than {0.9 * LAID[1][1]:.0f}: not its "
               "lighter half alone)")
+    # testTheBookBesideTwoGlassesIsNotARuler: the book's box, each side within 12 px (none of it taken for a ruler).
+    for name, (img, truth) in made.items():
+        if not name.startswith("open book beside two glasses"):
+            continue
+        seen = outline.on_photo(rgb_of(img))
+        if seen.corners is None:
+            check(False, f"{name}: no outline")
+            continue
+        if ", turned " in name:
+            d = worst(seen.corners, truth)
+            check(d < 12, f"{name}: the book's corners, {d:.1f} px from the truth (12 px)")
+            continue
+        xs, ys = [p[0] for p in seen.corners], [p[1] for p in seen.corners]
+        x0, y0, w, h = GLASSES_PAPER
+        d = max(abs(min(xs) - x0), abs(min(ys) - y0), abs(max(xs) - x0 - w), abs(max(ys) - y0 - h))
+        check(d <= 12, f"{name}: the book's box, its sides {d:.1f} px from the truth (12 px)")
     # The live analysis frame, as FrameHub finds the outline (about 320 wide): within 2.5 of its pixels.
     for degrees in (3.0, -3.0):
         img, truth = made[f"open book, turned {degrees:g}"]

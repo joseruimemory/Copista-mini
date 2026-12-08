@@ -7,7 +7,7 @@ guarda; o resto do tratamento (separar as páginas de um livro aberto, planific�
 Mac. Deixa um portátil velho ficar ao pé do scanner a fotografar capas e páginas em quantidade, sem prender um Mac.
 O Copista mini tem um repositório próprio, o Copista-mini; o do Copista para Mac é outro.
 
-**Estado: versão 0.0.2, uma versão inicial.** Desde a 0.0.1, contorna e endireita capas e folhas soltas pousadas de esguelha, também à luz de um candeeiro. Foi experimentado num portátil (Omarchy, um Arch Linux com
+**Estado: versão 0.0.3, uma versão inicial.** Novo na 0.0.3: um livro aberto seguro por copos de vidro pousados nas bordas das páginas fica com o cimo e o fundo (as linhas do próprio livro acima ou abaixo dos copos passavam por uma régua, e os números das páginas e as primeiras linhas ficavam de fora), e o ecrã só fica acordado enquanto se digitaliza: com o Auto ligado, ou nos 10 minutos depois da última fotografia ou do último toque no disparador. Desde a 0.0.2, contorna e endireita capas e folhas soltas pousadas de esguelha, também à luz de um candeeiro. Foi experimentado num portátil (Omarchy, um Arch Linux com
 Hyprland) com um scanner de livros. O Auto, por agora, só foi provado em sequências simuladas (os testes mais
 abaixo), e ainda não numa sessão com livros a sério; o contorno e a página endireitada, em fotografias e em imagens
 gravadas desse scanner, e ainda não ao vivo nele. Há arestas por limar.
@@ -44,8 +44,10 @@ gravadas desse scanner, e ainda não ao vivo nele. Há arestas por limar.
   hífenes entre as palavras: «A Horta Familiar» fica `a-horta-familiar`), nenhum número se usa duas vezes, e nenhum
   ficheiro é escrito por cima de outro. Ao lado do disparador vê-se quantas fotografias tem o livro. (As fotografias
   tiradas com a versão 0.0.1, que as guardava como `<livro>/0001.jpg`, ficam onde estão, e não entram na conta.)
-- **O ecrã não se apaga** enquanto a janela está aberta: com o Auto ligado ninguém toca no teclado, e a sessão não
-  pode bloquear nem apagar o ecrã a meio de um livro.
+- **O ecrã não se apaga enquanto se digitaliza**: com o Auto ligado ninguém toca no teclado, e a sessão não pode
+  bloquear nem apagar o ecrã a meio de um livro. Fica acordada com o Auto ligado e nos 10 minutos depois da última
+  fotografia, do último toque no disparador ou do Auto ligado (`awake.py`); depois, o protector de ecrã e o bloqueio
+  da sessão correm como estiverem configurados, e a fotografia, o toque ou o Auto seguintes voltam a segurá-la.
 - Claro e escuro, como o sistema preferir. O desenho é o do Copista para Mac.
 
 A janela está em português de Portugal quando a língua do sistema é o português, e em inglês nos outros casos (o
@@ -150,11 +152,13 @@ caixa dele sem a régua, sem a luz do candeeiro e sem o que estiver encostado, e
 `FrameHub` dele no contorno ao vivo e o `CapturePipeline` na página, passo a passo). Com os mesmos píxeis, a resposta
 é a do Mac: os mesmos cantos, à centésima de píxel, e a mesma página. A imagem ao vivo é descodificada a um quarto do
 tamanho e amostrada onde o Mac amostra a inteira (blocos de 15 × 15 píxeis), e o contorno fica quieto dentro dos 0,8 %
-do Mac. Duas coisas são mais novas do que o Copista para Mac publicado (0.2.3), foram escritas primeiro para ele
-(6 Dez 2026, lá à espera de serem experimentadas) e estão aqui portadas tal e qual: uma capa muito rodada mede-se
+do Mac. Três coisas vieram com o Copista para Mac 0.2.4, foram escritas primeiro para ele e estão aqui portadas tal
+e qual: uma capa muito rodada mede-se
 pelos seus próprios lados (nenhuma linha da caixa direita fica coberta a três quartos, e uma capa a 20° passava por
-mesa vazia), e uma capa inclinada com a luz do candeeiro junta é o papel achado acima dessa luz (as linhas inteiras
-só tiram a luz a uma capa direita). Há um passo que não se pode portar: onde o Mac não acha papel dessa maneira e o
+mesa vazia); uma capa inclinada com a luz do candeeiro junta é o papel achado acima dessa luz (as linhas inteiras só
+tiram a luz a uma capa direita); e os copos de vidro pousados nas bordas das páginas já não fazem passar por régua as
+linhas do próprio livro acima ou abaixo deles (um livro aberto perdia os números das páginas e a primeira linha).
+Há um passo que não se pode portar: onde o Mac não acha papel dessa maneira e o
 tapete não está vazio (uma capa escura de mais para ela, um livrinho com menos de 3 % da imagem), pede os cantos do
 documento ao Vision da Apple e leva os lados dele à borda do papel. Aqui, no lugar do Vision, fica a caixa mais
 pequena à volta da maior região acima do nível que melhor separa em dois os cinzentos da imagem, ou, para uma capa
@@ -184,7 +188,7 @@ Mostra cada caso e acaba com «24 of 24 as expected»; sai com 0 quando todos pa
 O contorno, a página endireitada e o livro em disco têm o deles, também sem scanner nem ecrã:
 
 ```sh
-python3 test_outline.py           # acaba com «84 of 84 as expected»
+python3 test_outline.py           # acaba com «171 of 171 as expected»
 python3 test_outline.py PASTA     # também o que a PASTA tiver: as respostas do Copista para Mac nas imagens cinzentas
                                   # que ele analisou (mac-*.json e os .pgm), fotografias verdadeiras (answers.json)
 ```
@@ -204,7 +208,9 @@ alterado sem perder nada. As tolerâncias e as razões delas estão no princípi
 - `outline.py`: o contorno do papel, ao vivo e na fotografia, e a página endireitada por ele.
 - `book.py`: um livro em disco, como o Copista para Mac o guarda.
 - `pages.py`: da fotografia à página dela no livro, fora do fio da imagem ao vivo.
+- `awake.py`: quando a sessão fica acordada (sem protector de ecrã nem bloqueio), e quando é largada.
 - `test_auto.py`: o teste do Auto e do tapete vazio.
+- `test_awake.py`: o teste de quando a sessão fica acordada, num relógio simulado (`python3 test_awake.py`).
 - `test_outline.py`, `test_outline_mac.json`: o teste do contorno, da página e do livro, e as respostas do Copista
   para Mac para ele.
 - `install.sh`, `copista-mini.desktop`, `copista-mini.svg`: a instalação para um utilizador, a entrada do menu, o
